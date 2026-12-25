@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kse-demand-bench"
+version = "0.1.0"
+description = "Day-ahead electricity demand forecasting for the Polish power system, benchmarked against the grid operator."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.14"
+authors = [{ name = "Jakub Krasuski" }]
+dependencies = [
+    "catboost>=1.2.7",
+    "holidays>=0.60",
+    "lightgbm>=4.5.0",
+    "matplotlib>=3.9.0",
+    "numpy>=2.0.0",
+    "optuna>=4.0.0",
+    "pandas>=2.2.0,<3",
+    "pyarrow>=17.0.0",
+    "requests>=2.32.0",
+    "scikit-learn>=1.5.0",
+    "scipy>=1.14.0",
+    "truststore>=0.10.0",
+    "xgboost>=2.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["mypy>=1.11.0", "pandas-stubs>=2.2.0", "pytest>=8.3.0", "ruff>=0.7.0", "types-requests"]
+foundation = ["chronos-forecasting>=2.0.0", "torch>=2.4.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kse_bench"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = ["src/kse_bench"]
