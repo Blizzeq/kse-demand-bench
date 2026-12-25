@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import numpy as np
@@ -52,18 +53,17 @@ def _save(root: Path, stage: str, demand: pd.DataFrame, noise: dict[str, float],
 def test_missing_stages_stay_marked_as_not_run(source: Path, tmp_path: Path) -> None:
     blocks = figures.build(source, tmp_path)
     pending = {name for name, body in blocks.items() if body == figures.NOT_RUN}
-    assert pending == {"groups_added", "groups_removed", "anchors", "weights"}
-    assert (tmp_path / "docs/figures/models.png").exists()
+    assert pending == {"groups", "anchors", "weights"}
+    drawn = {path.name for path in (tmp_path / "docs/figures").iterdir()}
+    assert {"models-light.png", "models-dark.png"} <= drawn
 
 
 def test_score_table_is_sorted_and_keeps_both_benchmarks(source: Path) -> None:
     stage = figures.load_stage("defaults", source)
     assert stage is not None
     names = [line.split("|")[1].strip(" *") for line in figures.score_table(stage).splitlines()]
-    assert names[2:] == ["LASSO per hour", "Neural net (MLP)", "CatBoost", "PSE (grid operator)",
-                         "Naive (same hour last week)", "Hong regression",
-                         "Chronos-2, zero-shot"]  # fmt: skip
-    assert "not run yet" in figures.score_table(stage).splitlines()[-1]
+    assert names[2:] == ["LASSO", "Neural network", "CatBoost", "PSE forecast",
+                         "Same hour last week", "Hong regression"]  # fmt: skip
 
 
 def test_later_mae_leaves_january_out(source: Path) -> None:
@@ -80,9 +80,9 @@ def test_group_charts_need_the_same_features_as_the_main_table(
     lasso = pd.read_parquet(path)["lasso"]
     names = {"lasso + lags": 90, "lasso + solar": 50, "lasso without lags": 60}
     _save(source, "groups", demand, names, {"lasso + solar": lasso})
-    assert "groups_added.png" in figures.build(source, tmp_path)["groups_added"]
+    assert "groups-light.png" in figures.build(source, tmp_path)["groups"]
     _save(source, "groups", demand, names)
-    assert figures.build(source, tmp_path)["groups_removed"] == figures.OUTDATED
+    assert figures.build(source, tmp_path)["groups"] == figures.OUTDATED
 
 
 def test_chronos_joins_the_main_table(source: Path, demand: pd.DataFrame) -> None:
@@ -124,7 +124,7 @@ def test_option_table_marks_the_best_variant(source: Path, demand: pd.DataFrame)
     assert stage is not None
     row = figures.option_table(stage, " minus ", "MAE", figures.ANCHORS).splitlines()[-1]
     cells = [cell.strip() for cell in row.strip("|").split("|")]
-    assert cells[0] == "Neural net (MLP)"
+    assert cells[0] == "Neural network"
     assert cells[1].count("**") == 0 and cells[2].count("**") == 4
 
 
@@ -135,7 +135,7 @@ def test_readme_block_is_replaced_and_must_exist() -> None:
         figures.replace_block(text, "y", "new")
 
 
-def test_readme_has_a_block_for_every_output(source: Path, tmp_path: Path) -> None:
+def test_readme_only_asks_for_blocks_that_get_built(source: Path, tmp_path: Path) -> None:
     text = (figures.ROOT / "README.md").read_text(encoding="utf-8")
-    for name, body in figures.build(source, tmp_path).items():
-        text = figures.replace_block(text, name, body)
+    asked = set(re.findall(r"<!-- (\w+) -->", text))
+    assert "scores" in asked and asked <= set(figures.build(source, tmp_path))
