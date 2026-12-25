@@ -38,4 +38,6 @@ Newey-West variance, because errors within a day are strongly correlated.
 
 ## Changes after the fact
 
-None so far.
+- 2026-12-26: the forward test starts on the day after the configuration is frozen and runs for at
+  least 28 days, instead of starting on 2026-12-27. I am still choosing the configuration on 2025,
+  and a forward test of an unfrozen model would prove nothing.
