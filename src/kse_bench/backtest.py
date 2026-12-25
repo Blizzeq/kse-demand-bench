@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 from joblib import Parallel, delayed
 
-from .config import DATA_START, TEST_START, VALIDATION_END, VALIDATION_START
+from .config import DATA_START, SELECTION_START, TEST_START, VALIDATION_END, VALIDATION_START
 from .dataset import blend_weather, load_demand, load_weather
 from .features import GROUPS, build_features, feature_names
 from .metrics import summary
@@ -104,7 +104,7 @@ def scoreboard(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.DataF
         }
     ).T
     # In January the models have seen only half a year and no winter, so it is also left out once.
-    later = known[known.day >= "2025-02-01"]
+    later = known[known.day >= SELECTION_START]
     board["MAE Feb-Dec"] = [
         (series.loc[later.index] - later.actual).abs().mean() for series in rows.values()
     ]

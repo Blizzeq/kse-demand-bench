@@ -26,7 +26,7 @@ forecast for day D at the same hour, so both sides work with the same clock.
    hyperparameters and ensemble members.
 2. **Hold-out test, 2026-01-01 to 2026-12-20.** Same walk-forward. Scored once, after the
    configuration is frozen. All models are reported, including the ones that lost.
-3. **Forward test, from 2026-12-27.** The frozen model writes a forecast to `forward/` before the
+3. **Forward test, from 2026-12-27** (dropped, see the changes below)**.** The frozen model writes a forecast to `forward/` before the
    delivery day starts. Past files are never edited. Scoring only adds the actuals.
 
 ## Metrics
@@ -38,6 +38,17 @@ Newey-West variance, because errors within a day are strongly correlated.
 
 ## Changes after the fact
 
-- 2026-12-26: the forward test starts on the day after the configuration is frozen and runs for at
-  least 28 days, instead of starting on 2026-12-27. I am still choosing the configuration on 2025,
-  and a forward test of an unfrozen model would prove nothing.
+- 2026-12-26: choices on 2025 are made on February to December. January is still scored and shown.
+  In January the models have trained on less than six months and have never seen a winter, so that
+  month decides the ranking on its own. I made this change after seeing the first 2025 results,
+  not before.
+- 2026-12-26: there will be no forward test. I want to finish this project now instead of running it
+  for another month. The 2026 hold-out year is therefore the only test on data that played no part
+  in the choices.
+
+## Known limits
+
+- The PSE API returns the latest version of its data. At 09:00 the real operator screen shows
+  preliminary demand for the same morning, while my features use the values as corrected later.
+- For the same reason I cannot confirm that the archived PSE forecast is the one from 09:00 on D-1
+  and not a later update.

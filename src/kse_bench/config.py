@@ -24,6 +24,8 @@ LAST_KNOWN_HOUR = 7
 
 # Model selection only ever sees 2025. The 2026 test year is scored once, at the end.
 VALIDATION_START, VALIDATION_END = "2025-01-01", "2025-12-31"
+# January is still reported, but choices are made on the months after it. See docs/protocol.md.
+SELECTION_START = "2025-02-01"
 TEST_START, TEST_END = "2026-01-01", DATA_END
 
 
