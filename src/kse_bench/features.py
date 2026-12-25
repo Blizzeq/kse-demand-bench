@@ -15,9 +15,11 @@ from .dataset import add_local_clock
 
 LAGS = (2, 3, 4, 5, 6, 7, 8, 14, 21, 28)
 PV_WINDOW = 14
+LEVEL_DAYS = 5
 
 GROUPS: dict[str, tuple[str, ...]] = {
-    "calendar": ("hour", "dow", "month", "doy_sin", "doy_cos", "day_type", "is_off", "trend"),
+    "calendar": ("hour", "dow", "day_type", "is_off"),
+    "season": ("month", "doy_sin", "doy_cos", "trend"),
     "lags": tuple(f"lag{k}" for k in LAGS) + ("mean_d2", "max_d2", "min_d2", "mean_week"),
     "holidays": (
         "is_holiday", "prev_off", "next_off", "is_bridge", "holiday_gap", "xmas_break",
@@ -33,6 +35,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "temp_vs_d2", "temp_vs_week", "radiation_vs_d2", "radiation_vs_week", "temp_day_vs_week",
     ),
     "solar": ("sun_height", "pv_yield", "pv_expected", "pv_vs_d2", "pv_vs_week"),
+    # The three groups below came out of the error analysis of the first 2025 backtest.
+    "special_days": ("off_d2", "off_d7", "off_days_week", "half_working"),
+    "level": ("morning_vs_typical", "level_ratio", "expected"),
+    "vs_typical_weather": ("temp_vs_typical", "radiation_vs_typical", "pv_vs_typical"),
 }  # fmt: skip
 
 
@@ -148,19 +154,38 @@ def build_features(
     ref = _reference_days(cal)
     known = load.reindex(calendar_days)
     complete = known.notna().all(axis=1) & ref.clean
-    typical = {}
+    history = pd.date_range(days.min() - pd.Timedelta(days=LEVEL_DAYS + 1), days.max(), freq="D")
+    comparable: dict[pd.Timestamp, pd.DatetimeIndex] = {}
     same_type = {}
-    for d in pd.DatetimeIndex(days):
+    for d in history:
         past = ref.index <= d - pd.Timedelta(days=2)
-        label = ref.label.loc[d]
-        comparable = known[past & complete & (ref.label == label)].tail(4)
-        typical[d] = comparable.mean()
-        kind = known[past & complete & (cal.day_type == cal.day_type.loc[d])].tail(1)
-        same_type[d] = kind.mean()
-    typical_table = pd.DataFrame(typical).T
-    out["typical"] = at(typical_table, 0)
-    out["typical_level"] = daily(typical_table.mean(axis=1), 0)
+        matching = past & complete & (ref.label == ref.label.loc[d])
+        comparable[d] = known.index[matching][-4:]
+        same_type[d] = known[past & complete & (cal.day_type == cal.day_type.loc[d])].tail(1).mean()
+
+    def over_comparable(table: pd.DataFrame) -> pd.DataFrame:
+        means = {d: table.reindex(used).mean() for d, used in comparable.items()}
+        return pd.DataFrame(means).T
+
+    typical = over_comparable(load)
+    out["typical"] = at(typical, 0)
+    out["typical_level"] = daily(typical.mean(axis=1), 0)
     out["lag_same_type"] = at(pd.DataFrame(same_type).T, 0)
+
+    # Holidays also distort the days the lags come from.
+    off = cal.is_off.astype(float)
+    out["off_d2"] = daily(off, 2)
+    out["off_d7"] = daily(off, 7)
+    out["off_days_week"] = daily(off.rolling(7).sum(), 2)
+    # Weekdays when many people take leave: bridges and the Christmas break.
+    out["half_working"] = ((out.is_off == 0) & ((out.is_bridge == 1) | (out.xmas_break == 1))) * 1
+
+    # How far demand has recently been from what the typical profile says for those days.
+    ratio = (full_day / typical.mean(axis=1)).where(ref.clean)
+    out["morning_vs_typical"] = daily(morning / typical[early].mean(axis=1), 1)
+    out["level_ratio"] = daily(ratio.rolling(LEVEL_DAYS, min_periods=1).mean(), 2).copy()
+    out["level_ratio"] = out.level_ratio.fillna(1.0)
+    out["expected"] = out.typical * out.level_ratio
 
     # Weather for day D, always the vintage available at the issue time.
     asof = AsOfWeather(weather, rows, age=weather_age)
@@ -187,6 +212,9 @@ def build_features(
     out["radiation_vs_week"] = out.radiation - at(rad_past, 7)
     out["temp_day_vs_week"] = out.temp_day - daily(temp_past.mean(axis=1).rolling(7).mean(), 2)
 
+    out["temp_vs_typical"] = out.temp - at(over_comparable(temp_past), 0)
+    out["radiation_vs_typical"] = out.radiation - at(over_comparable(rad_past), 0)
+
     # MW of solar output the national fleet delivers per W/m2, learned from D-16 to D-3.
     out["sun_height"] = solar_elevation(rows)
     pv = _pivot(demand["pv"], add_local_clock(demand.index))
@@ -196,6 +224,7 @@ def build_features(
     out["pv_expected"] = out.radiation * out.pv_yield
     out["pv_vs_d2"] = out.radiation_vs_d2 * out.pv_yield
     out["pv_vs_week"] = out.radiation_vs_week * out.pv_yield
+    out["pv_vs_typical"] = out.radiation_vs_typical * out.pv_yield
 
     out.insert(0, "day", day)
     return out
