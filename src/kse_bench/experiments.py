@@ -1,7 +1,8 @@
 """The 2025 backtest, step by step. Run `python -m kse_bench.experiments <stage>`.
 
 Stages, in the order the choices were made: defaults, chronos, groups, anchors, weights, tune,
-final. Each one writes a CSV to `reports/backtest_2025/` and its forecasts next to it.
+final. Each one writes a CSV to `reports/backtest_2025/` and its forecasts to `data/processed/`.
+The last stage, holdout, scores 2026 once and only after the settings are frozen.
 """
 
 from __future__ import annotations
@@ -11,13 +12,22 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any
 
 import optuna
 import pandas as pd
 
 from .backtest import ALL_FEATURES, NO_WEATHER, Setup, load_table, scoreboard, walk_forward
-from .config import PROCESSED_DIR, REPORTS_DIR, SELECTION_START
+from .config import (
+    PROCESSED_DIR,
+    REPORTS_DIR,
+    SELECTION_START,
+    TEST_END,
+    TEST_START,
+    VALIDATION_END,
+    VALIDATION_START,
+)
 from .features import GROUPS, feature_names
 from .metrics import daily_mae, diebold_mariano
 from .models import MODELS
@@ -25,32 +35,44 @@ from .models import MODELS
 OUT = REPORTS_DIR / "backtest_2025"
 
 
-def run_all(table: pd.DataFrame, setups: dict[str, Setup]) -> dict[str, pd.Series]:
+def run_all(
+    table: pd.DataFrame,
+    setups: dict[str, Setup],
+    start: str = VALIDATION_START,
+    end: str = VALIDATION_END,
+    frozen: bool = False,
+) -> dict[str, pd.Series]:
     forecasts = {}
     for name, setup in setups.items():
         begin = time.time()
-        forecasts[name] = walk_forward(table, setup)
+        forecasts[name] = walk_forward(table, setup, start, end, frozen)
         error = (forecasts[name] - table.actual).abs().mean()
         print(f"{name:45s} MAE {error:7.1f}  {time.time() - begin:5.1f} s", flush=True)
     return forecasts
 
 
-def save(stage: str, table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.DataFrame:
-    OUT.mkdir(parents=True, exist_ok=True)
+def save(
+    stage: str, table: pd.DataFrame, forecasts: dict[str, pd.Series], folder: Path = OUT
+) -> pd.DataFrame:
+    folder.mkdir(parents=True, exist_ok=True)
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(forecasts).to_parquet(PROCESSED_DIR / f"backtest_2025_{stage}.parquet")
+    pd.DataFrame(forecasts).to_parquet(PROCESSED_DIR / f"{folder.name}_{stage}.parquet")
     board = scoreboard(table, forecasts)
-    board.round(4).to_csv(OUT / f"{stage}.csv", index_label="model")
+    board.round(4).to_csv(folder / f"{stage}.csv", index_label="model")
     return board
+
+
+def default_setups() -> dict[str, Setup]:
+    setups = {}
+    for model in MODELS:
+        setups[model] = Setup(model, ALL_FEATURES)
+        setups[f"{model}, no weather"] = Setup(model, NO_WEATHER)
+    return setups
 
 
 def defaults(table: pd.DataFrame) -> dict[str, pd.Series]:
     """Every model with library defaults on the same columns, with and without weather."""
-    setups = {}
-    for model in MODELS:
-        setups[f"{model}"] = Setup(model, ALL_FEATURES)
-        setups[f"{model}, no weather"] = Setup(model, NO_WEATHER)
-    return run_all(table, setups)
+    return run_all(table, default_setups())
 
 
 def chronos(table: pd.DataFrame) -> dict[str, pd.Series]:
@@ -200,28 +222,57 @@ def _average(parts: list[pd.Series]) -> pd.Series:
     return pd.concat(parts, axis=1).mean(axis=1)
 
 
+def with_averages(tuned: dict[str, pd.Series], chronos_2: pd.Series) -> dict[str, pd.Series]:
+    """Tuned models, zero-shot Chronos-2 and their plain averages, without fitted weights."""
+    lasso, mlp = tuned["lasso, tuned"], tuned["mlp, tuned"]
+    return tuned | {
+        "chronos-2": chronos_2,
+        "average of lasso and mlp": _average([lasso, mlp]),
+        "average of four trained models": _average(list(tuned.values())),
+        "average of all five": _average([*tuned.values(), chronos_2]),
+        "average of lasso, mlp and chronos-2": _average([lasso, mlp, chronos_2]),
+    }
+
+
 def final(table: pd.DataFrame) -> dict[str, pd.Series]:
-    """Tuned models and their plain averages."""
-    forecasts = run_all(table, {f"{m}, tuned": tuned_setup(m) for m in FINALISTS})
-    chronos_2 = pd.read_parquet(PROCESSED_DIR / "backtest_2025_chronos.parquet")["chronos-2"]
-    forecasts["chronos-2"] = chronos_2
-    trained = [forecasts[f"{m}, tuned"] for m in FINALISTS]
-    forecasts["average of lasso and mlp"] = _average([trained[0], trained[3]])
-    forecasts["average of four trained models"] = _average(trained)
-    forecasts["average of all five"] = _average([*trained, chronos_2])
-    forecasts["average of lasso, mlp and chronos-2"] = _average([trained[0], trained[3], chronos_2])
-    return forecasts
+    tuned = run_all(table, {f"{m}, tuned": tuned_setup(m) for m in FINALISTS})
+    raw = pd.read_parquet(PROCESSED_DIR / "chronos_raw.parquet")
+    return with_averages(tuned, raw["chronos-2"])
+
+
+def holdout(start: str = TEST_START, end: str = TEST_END) -> None:
+    """The one scoring of 2026: every model with defaults, the tuned ones and the averages.
+
+    Run it only after the configuration is frozen. Nothing here chooses anything.
+    """
+    raw_path = PROCESSED_DIR / "holdout_chronos.parquet"
+    period = ["--start", start, "--end", end, "--frozen", "--out", str(raw_path)]
+    subprocess.run([sys.executable, "-m", "kse_bench.foundation", *period], check=True)
+    raw = pd.read_parquet(raw_path)
+    table = load_table(end=end, frozen=True)
+    tuned = {f"{m}, tuned": tuned_setup(m) for m in FINALISTS}
+    forecasts = run_all(table, default_setups() | tuned, start, end, frozen=True)
+    forecasts["chronos-2, no weather"] = raw["chronos-2, no weather"]
+    forecasts |= with_averages({name: forecasts[name] for name in tuned}, raw["chronos-2"])
+    board = save("holdout", table, forecasts, folder=REPORTS_DIR / f"holdout_{start[:4]}")
+    versus = against_pse(table, forecasts)
+    versus.round(4).to_csv(REPORTS_DIR / f"holdout_{start[:4]}" / "holdout_vs_pse.csv")
+    print(board.round(2).to_string(), versus.round(3).to_string(), sep="\n\n")
 
 
 def against_pse(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.DataFrame:
     """Mean difference in daily MAE to the PSE forecast with a Diebold-Mariano p-value."""
     known = table.loc[next(iter(forecasts.values())).index]
     pse = daily_mae(known.actual, known.pse, known.day)
+    periods = {"year": known.day.min(), "Feb-Dec": known.day.min().replace(month=2)}
     rows: dict[str, dict[str, float]] = {}
     for name, series in forecasts.items():
         loss = daily_mae(known.actual, series.loc[known.index], known.day)
         rows[name] = {}
-        for label, first in (("2025", "2025-01-01"), ("Feb-Dec", SELECTION_START)):
+        for label, first in (
+            ("year", known.day.min()),
+            ("Feb-Dec", known.day.min().replace(month=2)),
+        ):
             statistic, p_value = diebold_mariano(loss[first:], pse[first:])
             rows[name] |= {
                 f"diff {label}": (loss[first:] - pse[first:]).mean(),
@@ -242,11 +293,17 @@ def main(argv: Iterable[str] | None = None) -> None:
         "final": final,
     }
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=[*stages, "tune"])
+    parser.add_argument("stage", choices=[*stages, "tune", "holdout"])
     parser.add_argument("--model", choices=FINALISTS, help="tune only this model")
     parser.add_argument("--trials", type=int, default=60)
     parser.add_argument("--jobs", type=int, default=12)
+    parser.add_argument("--frozen", action="store_true", help="the settings are final")
     args = parser.parse_args(None if argv is None else list(argv))
+    if args.stage == "holdout":
+        if not args.frozen:
+            parser.error("the 2026 year is scored once, add --frozen when the settings are final")
+        holdout()
+        return
     table = load_table()
     if args.stage == "tune":
         for model in [args.model] if args.model else FINALISTS:

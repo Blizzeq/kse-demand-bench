@@ -3,7 +3,8 @@ import pandas as pd
 import pytest
 
 from kse_bench import backtest
-from kse_bench.backtest import Setup, check_period, fit_window, walk_forward
+from kse_bench.backtest import Setup, fit_window, walk_forward
+from kse_bench.config import check_period
 from kse_bench.features import build_features, feature_names
 from kse_bench.models import MODELS, make_model
 

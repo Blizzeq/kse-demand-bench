@@ -6,16 +6,27 @@ bring an OpenMP runtime, and on macOS loading both in one process crashes the in
 
 from __future__ import annotations
 
+import argparse
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .calendar import calendar_table
-from .config import LAST_KNOWN_HOUR, LOCAL_TZ, PROCESSED_DIR, VALIDATION_END, VALIDATION_START
+from .config import (
+    LAST_KNOWN_HOUR,
+    LOCAL_TZ,
+    PROCESSED_DIR,
+    VALIDATION_END,
+    VALIDATION_START,
+    check_period,
+)
 from .dataset import blend_weather, load_demand, load_weather
 
 MODEL_ID = "amazon/chronos-2"
+# The weights were published on 2025-10-30, so nothing from 2026 can be in their training data.
+REVISION = "915ec4364a8c2ad819c5cbfaf17fb092943969b0"
 MAX_CONTEXT = 8192
 WEATHER = ("temperature_2m", "shortwave_radiation", "cloud_cover", "wind_speed_10m")
 CALENDAR = ("dow", "is_holiday", "is_off", "is_bridge", "xmas_break")
@@ -69,7 +80,7 @@ def forecast(
     """Median forecast for every hour of `days`. `weather=None` gives the demand-only variant."""
     from chronos import Chronos2Pipeline
 
-    pipeline = Chronos2Pipeline.from_pretrained(MODEL_ID, device_map=device)
+    pipeline = Chronos2Pipeline.from_pretrained(MODEL_ID, revision=REVISION, device_map=device)
     parts = []
     for begin in range(0, len(days), batch):
         tasks = [make_task(load, weather, day) for day in days[begin : begin + batch]]
@@ -89,15 +100,22 @@ def forecast(
 
 
 def main() -> None:
-    days = pd.date_range(VALIDATION_START, VALIDATION_END, freq="D")
+    parser = argparse.ArgumentParser(description="Zero-shot forecasts for a range of days")
+    parser.add_argument("--start", default=VALIDATION_START)
+    parser.add_argument("--end", default=VALIDATION_END)
+    parser.add_argument("--frozen", action="store_true", help="needed for the hold-out year")
+    parser.add_argument("--out", type=Path, default=PROCESSED_DIR / "chronos_raw.parquet")
+    args = parser.parse_args()
+    check_period(args.end, args.frozen)
+    days = pd.date_range(args.start, args.end, freq="D")
     load = load_demand().load
     load = load[load.index < _utc(days[-1] + pd.Timedelta(days=1))]
     forecasts = {
         "chronos-2": forecast(load, blend_weather(load_weather()), days, device="mps"),
         "chronos-2, no weather": forecast(load, None, days),
     }
-    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(forecasts).to_parquet(PROCESSED_DIR / "chronos_raw.parquet")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(forecasts).to_parquet(args.out)
 
 
 if __name__ == "__main__":

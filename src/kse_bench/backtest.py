@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 from joblib import Parallel, delayed
 
-from .config import DATA_START, SELECTION_START, TEST_START, VALIDATION_END, VALIDATION_START
+from .config import DATA_START, VALIDATION_END, VALIDATION_START, check_period
 from .dataset import blend_weather, load_demand, load_weather
 from .features import GROUPS, build_features, feature_names
 from .metrics import summary
@@ -29,12 +29,6 @@ class Setup:
     anchor: str | None = None
     # Days after which a training row counts half. None means equal weights.
     half_life: float | None = None
-
-
-def check_period(end: str, frozen: bool = False) -> None:
-    """The 2026 test year stays closed until the configuration is frozen."""
-    if not frozen and pd.Timestamp(end) >= pd.Timestamp(TEST_START):
-        raise PermissionError(f"{end} is in the hold-out year, pass frozen=True to score it")
 
 
 def load_table(
@@ -103,8 +97,8 @@ def scoreboard(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.DataF
             for name, series in rows.items()
         }
     ).T
-    # In January the models have seen only half a year and no winter, so it is also left out once.
-    later = known[known.day >= SELECTION_START]
+    # In January 2025 the models have seen half a year and no winter, so it is left out once.
+    later = known[known.day.dt.month > 1]
     board["MAE Feb-Dec"] = [
         (series.loc[later.index] - later.actual).abs().mean() for series in rows.values()
     ]

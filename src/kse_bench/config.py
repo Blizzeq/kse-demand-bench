@@ -61,3 +61,9 @@ WEATHER_VARS = (
     "relative_humidity_2m",
     "precipitation",
 )
+
+
+def check_period(end: str, frozen: bool = False) -> None:
+    """The 2026 test year stays closed until the configuration is frozen."""
+    if not frozen and end >= TEST_START:
+        raise PermissionError(f"{end} is in the hold-out year, pass frozen=True to score it")

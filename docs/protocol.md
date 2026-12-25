@@ -19,16 +19,29 @@ forecast for day D at the same hour, so both sides work with the same clock.
 | Weather up to D-2 | latest model run | Already in the past |
 | PSE forecast for D | not used as a feature | It is the benchmark. One separate experiment blends it in and is labelled as such |
 
-## Three stages
+## How the data is split
 
-1. **Backtest, 2025.** Walk-forward with an expanding window and a refit on the first day of each
-   month. Every choice is made here, meaning features, target transform, sample weights,
-   hyperparameters and ensemble members.
-2. **Hold-out test, 2026-01-01 to 2026-12-20.** Same walk-forward. Scored once, after the
-   configuration is frozen. All models are reported, including the ones that lost.
-3. **Forward test, from 2026-12-27.** Dropped, see the changes below. The frozen model writes a
-   forecast to `forward/` before the delivery day starts. Past files are never edited. Scoring only
-   adds the actuals.
+The idea is simple. A model learns from the past, forecasts days it has never seen, and I compare
+that with what really happened.
+
+| Period | Role |
+| --- | --- |
+| 2024-07-12 to 2024-12-30 | First training data. It starts four weeks after the first PSE record, because the longest lag needs them |
+| 2025 | Backtest. Every choice is made here, on February to December: features, target transform, sample weights, hyperparameters and which models go into the average |
+| 2026-01-01 to 2026-12-20 | Hold-out test, 354 days. Scored once, after the settings are frozen. All models are reported, including the ones that lost |
+
+In both years the test moves forward month by month. On the first day of each month every model is
+trained again on all the days known at that moment, and then forecasts the whole month. For
+example, the forecasts for May 2026 come from a model trained on days up to 2026-04-29. So the
+model does learn from early 2026 before it forecasts late 2026, as it would in real use, but never
+from the month it is forecasting or anything after it. The settings stay the same all year.
+
+The code enforces this. Scoring any day of 2026 raises an error unless it is asked for explicitly,
+training stops two days before the first forecast day, and tests check both.
+
+Chronos-2 is not trained on this data at all. Its weights were published on 2025-10-30, so they
+cannot contain anything from 2026. They may contain public series that overlap with 2025, which I
+cannot check, so its 2025 result deserves less trust than its 2026 result.
 
 ## Metrics
 
@@ -50,9 +63,12 @@ Newey-West variance, because errors within a day are strongly correlated.
 - 2026-12-26: I added a version of Hong's regression for short histories, without a trend and with
   a smooth yearly cycle instead of months. The original needs a full year of data and fails without
   it. Both versions stay in the tables.
-- 2026-12-26: there will be no forward test. I want to finish this project now instead of running it
-  for another month. The 2026 hold-out year is therefore the only test on data that played no part
-  in the choices.
+- 2026-12-26: the original plan had a third stage, a forward test that would publish forecasts from
+  2026-12-27 before each day started. I dropped it, because I want to finish this project now. What
+  I wanted from it, forecasts for days the model has never seen, is what the 2026 test does.
+- 2026-12-26: I described the split in more detail, including the monthly retraining in 2026. The
+  rules did not change. No error on 2026 had been computed at that point. The only things I had
+  looked at were counts of missing values and the range of the weather columns.
 
 ## Known limits
 
