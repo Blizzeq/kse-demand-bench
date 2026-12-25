@@ -53,7 +53,7 @@ def defaults(table: pd.DataFrame) -> dict[str, pd.Series]:
 def chronos(table: pd.DataFrame) -> dict[str, pd.Series]:
     subprocess.run([sys.executable, "-m", "kse_bench.foundation"], check=True)
     raw = pd.read_parquet(PROCESSED_DIR / "chronos_raw.parquet")
-    return {name: raw[name] for name in raw}
+    return {str(name): raw[name] for name in raw}
 
 
 STEP_MODELS = ("lasso", "lightgbm", "catboost")
@@ -70,6 +70,10 @@ def groups(table: pd.DataFrame) -> dict[str, pd.Series]:
         for dropped in names[1:]:
             kept = [n for n in names if n != dropped]
             setups[f"{model} without {dropped}"] = Setup(model, tuple(feature_names(*kept)))
+        for pair in (("season", "lags"), ("season", "weather_change")):
+            kept = [n for n in names if n not in pair]
+            label = f"{model} without {' and '.join(pair)}"
+            setups[label] = Setup(model, tuple(feature_names(*kept)))
     return run_all(table, setups)
 
 
