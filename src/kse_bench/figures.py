@@ -254,7 +254,8 @@ def month_chart(stage: Stage, theme: Theme) -> Figure:
     ax.set_xticks(range(gap.shape[1]), [calendar.month_abbr[int(m)] for m in gap.columns])
     ax.set_yticks(range(len(names)), [LABELS.get(n, n) for n in names], color=theme.ink)
     _finish(fig, theme, "Monthly error compared with PSE, MW",
-            "Model MAE minus PSE MAE. Blue means the model was closer than PSE. Colours stop at ±400.")  # fmt: skip
+            "Model MAE minus PSE MAE. Blue means the model was closer than PSE. "
+            "Colours stop at ±400.")  # fmt: skip
     return fig
 
 
@@ -297,7 +298,10 @@ def paired_gap(
 def removed_chart(stage: Stage, theme: Theme) -> Figure:
     """Change in MAE after dropping one feature group from the full set."""
     models = _group_models(stage)
-    groups = [n.split(" without ")[1] for n in stage.names if n.startswith(f"{models[0]} without ")]
+    later = stage.later_mae()
+    # Single groups only, in the order of what the first model loses without them.
+    groups = [g for g in GROUP_LABELS if f"{models[0]} without {g}" in stage.names]
+    groups.sort(key=lambda g: later[f"{models[0]} without {g}"], reverse=True)
     fig, axes = plt.subplots(1, len(models), figsize=(8.4, 1.4 + 0.26 * len(groups)), sharey=True,
                              sharex=True, squeeze=False)  # fmt: skip
     for ax, model in zip(axes[0], models, strict=True):
@@ -309,13 +313,13 @@ def removed_chart(stage: Stage, theme: Theme) -> Figure:
             _dots(ax, theme, [mean], [row], colour)
         ax.axvline(0, color=theme.muted, linewidth=1)
         _style(ax, theme, LABELS[model], grid="x")
-        ax.set_yticks(range(len(groups)), [GROUP_LABELS.get(g, g) for g in groups], color=theme.ink)
+        ax.set_yticks(range(len(groups)), [GROUP_LABELS[g] for g in groups], color=theme.ink)
         ax.xaxis.set_major_formatter(signed)
     axes[0][0].set_ylim(len(groups) - 0.5, -0.5)
     axes[0][0].xaxis.set_major_locator(MaxNLocator(4))
     _finish(fig, theme, "Change in error after removing one group of features, MW",
-            "February to December, with 95% intervals. Red means the model needs the group, grey "
-            "means I can't tell.")  # fmt: skip
+            "February to December, with 95% intervals. Red means worse without it, blue better, "
+            "grey too close to call.")  # fmt: skip
     return fig
 
 
@@ -439,16 +443,23 @@ def build(source: Path, target: Path) -> dict[str, str]:
     figures = target / "docs" / "figures"
     figures.mkdir(parents=True, exist_ok=True)
 
-    def draw(name: str, alt: str, chart: Callable[[Stage, Theme], Figure], stage: Stage) -> str:
+    def draw(name: str, chart: Callable[[Stage, Theme], Figure], stage: Stage) -> str:
         for version, theme in THEMES.items():
             fig = chart(stage, theme)
             fig.savefig(figures / f"{name}-{version}.png", dpi=200, transparent=True)
             plt.close(fig)
         path = f"docs/figures/{name}"
         return (f'<picture>\n  <source media="(prefers-color-scheme: dark)" '
-                f'srcset="{path}-dark.png">\n  <img alt="{alt}" src="{path}-light.png">\n'
+                f'srcset="{path}-dark.png">\n  <img alt="{alt[name]}" src="{path}-light.png">\n'
                 f"</picture>")  # fmt: skip
 
+    alt = {
+        "week": "Actual demand, the best model and the PSE forecast over one week",
+        "models": "Mean absolute error of each model with and without the weather forecast",
+        "months": "Error of each model minus the error of PSE, for each month of 2025",
+        "hours": "Mean absolute error of PSE and three models by hour of the day",
+        "groups": "Change in error after removing one group of features",
+    }
     names = (
         "week",
         "scores",
@@ -465,20 +476,18 @@ def build(source: Path, target: Path) -> dict[str, str]:
     if defaults:
         stage = join_stages(defaults, load_stage("chronos", source))
         blocks |= {
-            "week": draw("week", "Actual demand, the best model and the PSE forecast over one week", week_chart, stage),
+            "week": draw("week", week_chart, stage),
             "scores": score_table(stage),
             "metrics": metric_table(stage),
-            "models": draw("models", "Mean absolute error of each model with and without the weather forecast", model_chart,
-                           stage),
-            "months": draw("months", "Error of each model minus the error of PSE, for each month of 2025", month_chart, stage),
-            "hours": draw("hours", "Mean absolute error of PSE and three models by hour of the day", hour_chart, stage),
+            "models": draw("models", model_chart, stage),
+            "months": draw("months", month_chart, stage),
+            "hours": draw("hours", hour_chart, stage),
         }  # fmt: skip
     groups, anchors, weights = (load_stage(n, source) for n in ("groups", "anchors", "weights"))
     if groups and defaults and not same_features(defaults, groups):
         blocks["groups"] = OUTDATED
     elif groups:
-        blocks["groups"] = draw("groups", "Error change without a feature group", removed_chart,
-                                groups)  # fmt: skip
+        blocks["groups"] = draw("groups", removed_chart, groups)
     if anchors and defaults and not same_features(defaults, anchors):
         blocks["anchors"] = OUTDATED
     elif anchors:

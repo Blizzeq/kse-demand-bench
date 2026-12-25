@@ -4,14 +4,14 @@ I forecast electricity demand in the Polish power system (KSE) for every hour of
 compare the result with the forecast that PSE, the grid operator, publishes at the same time. I
 wanted to see how close I could get with public data, and which kind of model gets there.
 
-So far a LASSO, a small neural network and Chronos-2 are level with PSE over 2025. Chronos-2 was
-pretrained on other time series and has seen no training on this data. Random Forest and gradient
-boosting have higher errors, but I haven't tuned them yet.
+So far a LASSO, a small neural network and Chronos-2 are level with PSE over 2025. Chronos-2 comes
+pretrained and I haven't trained it on this data at all. Random Forest and gradient boosting have
+higher errors, but I haven't tuned them yet.
 
 <!-- week -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/week-dark.png">
-  <img alt="Actual demand and two forecasts in one week" src="docs/figures/week-light.png">
+  <img alt="Actual demand, the best model and the PSE forecast over one week" src="docs/figures/week-light.png">
 </picture>
 <!-- /week -->
 
@@ -20,10 +20,10 @@ I didn't pick this week by hand. It is the one where LASSO had its median error.
 ## Results for 2025
 
 LASSO, the neural network and the tree models all get the same inputs. These are demand from
-previous days and from the morning of the forecast, the profile of a typical day, holidays, the
-weather forecast and expected solar output. I train them again on the first day of each month. LASSO
-is a separate linear model for each hour, and the neural network is an average of five small ones.
-Chronos-2 gets past demand, the weather and the calendar directly.
+previous days and from the morning of the forecast, the profile of a typical day, the calendar
+with holidays, the weather forecast and expected solar output. I train them again on the first day
+of each month. LASSO is a separate linear model for each hour, and the neural network is an average
+of five small ones. Chronos-2 gets past demand, the weather and the calendar directly.
 
 MAE is the average miss in megawatts, for a system that uses about 18,000 MW on average.
 
@@ -79,7 +79,7 @@ monthly levels.
 <!-- models -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/models-dark.png">
-  <img alt="Error of each model with and without weather" src="docs/figures/models-light.png">
+  <img alt="Mean absolute error of each model with and without the weather forecast" src="docs/figures/models-light.png">
 </picture>
 <!-- /models -->
 
@@ -93,26 +93,37 @@ is the only model that does better without weather.
 <!-- months -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/months-dark.png">
-  <img alt="Error compared with PSE by month" src="docs/figures/months-light.png">
+  <img alt="Error of each model minus the error of PSE, for each month of 2025" src="docs/figures/months-light.png">
 </picture>
 <!-- /months -->
 
 January is the worst month for every tree model. They had only seen mid-July to December and their
 forecasts came out about 1,000 MW too low on average. That is why the table also shows February to
-December, a split I added after seeing the first results. In August every model in the chart except
-"Hong, short history" was closer than PSE.
+December. I added this split after seeing the first results, and I will choose the settings on those
+eleven months. In August every model in the chart except "Hong, short history" was closer than PSE.
 
 ### Hour by hour
 
 <!-- hours -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/hours-dark.png">
-  <img alt="Error by hour of the day" src="docs/figures/hours-light.png">
+  <img alt="Mean absolute error of PSE and three models by hour of the day" src="docs/figures/hours-light.png">
 </picture>
 <!-- /hours -->
 
 Everyone struggles around noon, including PSE. LASSO gains the most over PSE at noon and again
 around 17:00. At night the two are close.
+
+### Which inputs matter
+
+<!-- groups -->
+<!-- /groups -->
+
+I took the inputs away one group at a time. LASSO clearly needs the weather, holidays, solar output,
+nearby days off and this morning's demand. The two boosting models barely react to losing any single
+group, probably because the groups overlap. Season and trend make LASSO worse, which makes sense with
+less than two years of data, so I leave them out from here on. There are 36 comparisons in this
+chart, so one or two that only just clear zero can be luck.
 
 ## How I keep it fair
 
@@ -121,10 +132,10 @@ point I know demand up to 08:00, solar output up to three days before the target
 forecast made at least 48 hours ahead. The PSE forecast is not an input to any model above. The
 tests overwrite everything after 09:00 and check that no input changes.
 
-I wrote the rules down in [docs/protocol.md](docs/protocol.md) before training the first model. All
-choices are made on 2025, and I added some inputs after looking at the first 2025 errors, so the
-numbers above are a bit optimistic. The year 2026 stays untouched until the settings are final, and
-then I score it once.
+I wrote the rules down in [docs/protocol.md](docs/protocol.md) before training the first model, and
+later changes are listed at the bottom of that file. I added some inputs after looking at the first
+2025 errors, so the numbers above are probably a bit optimistic. The year 2026 stays untouched until the
+settings are final, and then I score it once.
 
 Two things I can't fix:
 
@@ -135,10 +146,8 @@ Two things I can't fix:
 
 ## Still to do
 
-- [ ] Which inputs matter, measured by removing them one group at a time
 - [ ] Tuning and averaging the best models
 - [ ] The test on 2026
-- [ ] A live test, with forecasts saved before each day starts
 
 ## Running it
 
@@ -159,8 +168,8 @@ Chronos-2 step is written for a Mac with Apple Silicon. `uv run pytest` runs the
 
 Demand, solar output and the PSE forecast come from the [PSE API](https://api.raporty.pse.pl/). I
 found no licence for them, so the raw files are not in this repo. Weather forecasts come from
-[Open-Meteo](https://open-meteo.com/) under [CC BY
-4.0](https://creativecommons.org/licenses/by/4.0/). I average three weather models over 12 Polish
-cities, with temperature weighted by population.
+[Open-Meteo](https://open-meteo.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). I average three weather models over 12
+Polish cities, with temperature weighted by population.
 
 The code is under the [MIT licence](LICENSE).
