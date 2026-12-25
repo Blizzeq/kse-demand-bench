@@ -117,6 +117,10 @@ around 17:00. At night the two are close.
 ### Which inputs matter
 
 <!-- groups -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/groups-dark.png">
+  <img alt="Change in error after removing one group of features" src="docs/figures/groups-light.png">
+</picture>
 <!-- /groups -->
 
 I took the inputs away one group at a time. LASSO clearly needs the weather, holidays, solar output,
@@ -158,6 +162,7 @@ uv sync --extra dev --extra foundation
 uv run python -c "from kse_bench.fetch import fetch_all; fetch_all()"
 uv run python -m kse_bench.experiments defaults
 uv run python -m kse_bench.experiments chronos
+uv run python -m kse_bench.experiments groups
 uv run python -m kse_bench.figures
 ```
 
