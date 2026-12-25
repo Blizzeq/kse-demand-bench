@@ -1,0 +1,520 @@
+"""Charts and README tables, drawn from the saved 2025 backtest results.
+
+Run `python -m kse_bench.figures`. Nothing is trained here. The input is what
+`kse_bench.experiments` writes, one CSV with metrics and one parquet file with hourly forecasts
+per stage. A README block whose stage has not been run gets a note instead of a number.
+"""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib.axes import Axes
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
+from numpy.typing import ArrayLike
+
+from .config import ROOT, TEST_START
+from .dataset import add_local_clock, load_demand
+from .metrics import daily_mae, diebold_mariano
+
+
+@dataclass(frozen=True)
+class Theme:
+    """Colours of one chart version. The background stays transparent, so GitHub shows through."""
+
+    ink: str
+    muted: str
+    grid: str
+    quiet: str
+    edge: str
+    blue: str
+    orange: str
+    aqua: str
+    red: str
+
+    @property
+    def family(self) -> dict[str, str]:
+        """One model per family where several share an axis, always in the same colours."""
+        return {"lasso": self.blue, "catboost": self.orange, "mlp": self.aqua}
+
+
+THEMES = {
+    "light": Theme("#1f2328", "#59636e", "#e4e7ea", "#a3abb3", "#ffffff",
+                   "#257de0", "#f47230", "#00b894", "#e04345"),
+    "dark": Theme("#f0f6fc", "#9198a1", "#262c34", "#6b737c", "#0d1117",
+                  "#338ced", "#e76624", "#00a888", "#e5484d"),
+}  # fmt: skip
+NAIVE, PSE = "naive (same hour last week)", "PSE"
+OFF_SCALE = "hong"
+LABELS = {
+    "hong": "Hong regression",
+    "hong_short": "Hong, short history",
+    "lasso": "LASSO",
+    "forest": "Random Forest",
+    "xgboost": "XGBoost",
+    "lightgbm": "LightGBM",
+    "catboost": "CatBoost",
+    "mlp": "Neural network",
+    "chronos-2": "Chronos-2",
+    NAIVE: "Same hour last week",
+    PSE: "PSE forecast",
+}
+GROUP_LABELS = {
+    "lags": "demand lags",
+    "holidays": "holidays",
+    "typical": "typical day",
+    "morning": "this morning",
+    "weather": "weather",
+    "inertia": "past temperature",
+    "weather_change": "weather change",
+    "solar": "solar output",
+    "season": "season and trend",
+    "special_days": "days off nearby",
+    "level": "recent level",
+    "vs_typical_weather": "weather vs typical",
+}
+NOT_RUN = "_Not run yet._"
+OUTDATED = "_Waiting for a new run, the saved results use an older set of features._"
+# In January the first fit had seen under six months of data, so both periods are reported.
+LATER = "2025-02-01"
+
+
+@dataclass(frozen=True)
+class Stage:
+    """One finished backtest stage, with the actual demand and the PSE forecast alongside."""
+
+    scores: pd.DataFrame
+    forecasts: pd.DataFrame
+    known: pd.DataFrame
+
+    @property
+    def names(self) -> list[str]:
+        return [str(name) for name in self.forecasts]
+
+    def errors(self) -> pd.DataFrame:
+        """Forecast minus actual for every model, PSE and the naive forecast."""
+        table = self.forecasts.assign(**{PSE: self.known.pse, NAIVE: self.known.naive})
+        return table.sub(self.known.load, axis=0)
+
+    def later_mae(self) -> pd.Series:
+        """MAE from February on, without the month that had almost no history behind it."""
+        return self.errors()[self.known.day >= LATER].abs().mean()
+
+
+def same_hour_last_week(known: pd.DataFrame) -> np.ndarray:
+    """Demand at the same local hour seven days earlier, clock changes included."""
+    wide = known.groupby(["day", "hour"]).load.mean().unstack().interpolate(axis=1)
+    return wide.reindex(known.day - pd.Timedelta("7D")).to_numpy()[range(len(known)), known.hour]
+
+
+def load_stage(name: str, source: Path) -> Stage | None:
+    """Read a stage saved under `source`, or None when it has not been run."""
+    csv = source / "reports" / "backtest_2025" / f"{name}.csv"
+    parquet = source / "data" / "processed" / f"backtest_2025_{name}.parquet"
+    if not (csv.exists() and parquet.exists()):
+        return None
+    scores = pd.read_csv(csv, index_col="model")
+    forecasts = pd.read_parquet(parquet)
+    if forecasts.index.max() >= pd.Timestamp(TEST_START, tz="Europe/Warsaw"):
+        raise PermissionError(f"{parquet.name} reaches into the hold-out year")
+    known = load_demand(source / "data" / "raw")[["load", "pse"]]
+    known = known.join(add_local_clock(pd.DatetimeIndex(known.index)))
+    known["naive"] = same_hour_last_week(known)
+    stage = Stage(scores, forecasts, known.reindex(forecasts.index))
+    # The CSV and the parquet file are separate, so make sure they come from the same run.
+    recomputed = stage.errors().abs().mean()
+    if not np.allclose(recomputed, scores.MAE.reindex(recomputed.index), atol=0.01):
+        raise ValueError(f"{csv.name} and {parquet.name} disagree, run the {name} stage again")
+    return stage
+
+
+def join_stages(first: Stage, second: Stage | None) -> Stage:
+    if second is None:
+        return first
+    return Stage(
+        pd.concat([first.scores, second.scores.drop([NAIVE, PSE])]),
+        first.forecasts.join(second.forecasts),
+        first.known,
+    )
+
+
+def same_features(defaults: Stage, other: Stage) -> bool:
+    """Whether the full feature set scores the same in both stages, so they can share a page."""
+    full = {re.split(r" \+ | minus |, half-life ", n)[0]: n for n in other.names
+            if re.search(r" \+ | minus nothing$", n)}  # fmt: skip
+    return all(np.isclose(other.scores.MAE[n], defaults.scores.MAE[m]) for m, n in full.items())
+
+
+def with_weather(stage: Stage) -> list[str]:
+    """Models that saw the weather forecast, best first."""
+    names = [n for n in stage.names if not n.endswith(", no weather")]
+    return list(stage.scores.MAE[names].sort_values().index)
+
+
+# Charts
+
+
+def _style(ax: Axes, theme: Theme, title: str = "", grid: Literal["x", "y"] = "y") -> None:
+    ax.set_title(title, loc="left", fontsize=10, color=theme.ink, pad=8)
+    ax.patch.set_visible(False)
+    ax.set_axisbelow(True)
+    ax.grid(axis=grid, color=theme.grid, linewidth=0.8)
+    ax.tick_params(colors=theme.muted, labelsize=9, length=0)
+    ax.spines[:].set_visible(False)
+
+
+def _finish(fig: Figure, theme: Theme, title: str, note: str = "", legend: Any = None) -> None:
+    """Title, an optional second line and the legend, stacked above the plot."""
+    inch = 1 / fig.get_figheight()
+    top = 0.08
+    fig.text(0.003, 1 - top * inch, title, fontsize=12, fontweight="bold", color=theme.ink,
+             va="top")  # fmt: skip
+    top += 0.28
+    if note:
+        fig.text(0.003, 1 - top * inch, note, fontsize=9, color=theme.muted, va="top")
+        top += 0.22
+    if legend:
+        fig.legend(*legend, loc="upper left", bbox_to_anchor=(0, 1 - top * inch), frameon=False,
+                   ncols=5, fontsize=9, labelcolor=theme.ink, borderaxespad=0, borderpad=0.35,
+                   handlelength=2.1, columnspacing=1.6)  # fmt: skip
+        top += 0.3
+    fig.tight_layout(rect=(0, 0, 1, 1 - top * inch), pad=0.4)
+
+
+def signed(value: float, _: object = None) -> str:
+    """+1,234, −56 or 0, for labels and tick marks that show a difference."""
+    return "0" if round(value) == 0 else f"{value:+,.0f}".replace("-", "−")
+
+
+def _dots(ax: Axes, theme: Theme, x: ArrayLike, y: ArrayLike, color: str, label: str = "") -> None:
+    ax.plot(x, y, "o", color=color, markersize=8.5, markeredgecolor=theme.edge,
+            markeredgewidth=1.2, label=label, zorder=3)  # fmt: skip
+
+
+def model_chart(stage: Stage, theme: Theme) -> Figure:
+    """MAE of every model with and without the weather forecast."""
+    mae = stage.scores.MAE
+    # The original Hong regression would squeeze everyone else into a corner. The table has it.
+    names = [n for n in with_weather(stage) if n != OFF_SCALE][::-1]
+    seeing = np.array([mae[n] for n in names])
+    blind = np.array([mae.get(f"{n}, no weather", np.nan) for n in names])
+    rows = np.arange(len(names))
+    fig, ax = plt.subplots(figsize=(8.4, 1.5 + 0.36 * len(names)))
+    for value, text in ((mae[PSE], "PSE"), (mae[NAIVE], "same hour last week")):
+        ax.axvline(value, color=theme.muted, linewidth=1.2, dashes=(5, 3), zorder=1.5)
+        ax.annotate(f"{text} {value:,.0f}", (value, 1), (0, 3), xycoords=("data", "axes fraction"),
+                    textcoords="offset points", ha="center", va="bottom", fontsize=9,
+                    color=theme.muted)  # fmt: skip
+    ax.hlines(rows, seeing, blind, color=theme.quiet, linewidth=1.8, zorder=2)
+    _dots(ax, theme, blind, rows, theme.quiet, "without weather")
+    _dots(ax, theme, seeing, rows, theme.blue, "with the weather forecast")
+    _style(ax, theme, grid="x")
+    ax.set_yticks(rows, [LABELS.get(n, n) for n in names], color=theme.ink)
+    start = 100 * (min(mae[PSE], *seeing) // 100 - 1)
+    ax.set_xlim(max(0, start), 1.06 * np.nanmax([mae[NAIVE], *seeing, *blind]))
+    ax.set_ylim(-0.6, len(names) - 0.3)
+    ax.xaxis.set_major_formatter("{x:,.0f}")
+    handles, labels = ax.get_legend_handles_labels()
+    _finish(fig, theme, "Mean absolute error in 2025, MW", legend=(handles[::-1], labels[::-1]))
+    return fig
+
+
+def month_chart(stage: Stage, theme: Theme) -> Figure:
+    """Monthly MAE of each model minus the monthly MAE of PSE."""
+    mae = stage.errors().abs().groupby(stage.known.day.dt.month).mean()
+    names = [n for n in with_weather(stage) if n != OFF_SCALE]
+    gap = mae[names].sub(mae[PSE], axis=0).T
+    fig, ax = plt.subplots(figsize=(8.4, 1.0 + 0.34 * len(names)))
+    limit = 400
+    colours = LinearSegmentedColormap.from_list("gap", [theme.blue, theme.grid, theme.red])
+    ax.imshow(gap, cmap=colours, vmin=-limit, vmax=limit, aspect="auto")
+    for (row, col), value in np.ndenumerate(gap.to_numpy()):
+        ax.text(col, row, signed(value), ha="center", va="center", fontsize=8.5,
+                color="#ffffff" if abs(value) > 0.7 * limit else theme.ink)  # fmt: skip
+    _style(ax, theme)
+    ax.grid(False)
+    ax.set_xticks(np.arange(-0.5, gap.shape[1]), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(names)), minor=True)
+    ax.grid(which="minor", color=theme.edge, linewidth=2)
+    ax.tick_params(which="minor", length=0)
+    ax.set_xticks(range(gap.shape[1]), [calendar.month_abbr[int(m)] for m in gap.columns])
+    ax.set_yticks(range(len(names)), [LABELS.get(n, n) for n in names], color=theme.ink)
+    _finish(fig, theme, "Monthly error compared with PSE, MW",
+            "Model MAE minus PSE MAE. Blue means the model was closer than PSE. "
+            "Colours stop at ±400.")  # fmt: skip
+    return fig
+
+
+def hour_chart(stage: Stage, theme: Theme) -> Figure:
+    """MAE by hour of the day, one model per family next to PSE."""
+    mae = stage.errors().abs().groupby(stage.known.hour).mean()
+    fig, ax = plt.subplots(figsize=(8.4, 3.3))
+    ax.plot(mae[PSE], color=theme.muted, linewidth=1.6, dashes=(4, 2.5), label=LABELS[PSE])
+    for name, colour in theme.family.items():
+        ax.plot(mae[name], color=colour, linewidth=2, label=LABELS[name])
+    _style(ax, theme)
+    ax.set_ylim(0, None)
+    ax.margins(x=0.015)
+    ax.tick_params(axis="x", pad=8)
+    ax.set_xticks(range(0, 24, 3), [f"{h:02d}:00" for h in range(0, 24, 3)])
+    _finish(fig, theme, "Mean absolute error by hour of the day, MW",
+            legend=ax.get_legend_handles_labels())  # fmt: skip
+    return fig
+
+
+def _group_models(stage: Stage) -> list[str]:
+    return list(dict.fromkeys(n.split(" + ")[0] for n in stage.names if " + " in n))
+
+
+def paired_gap(
+    stage: Stage, model: str, reference: str, since: str | None = None
+) -> tuple[float, float]:
+    """Mean daily MAE difference and the half-width of its 95% interval, Newey-West variance."""
+    known = stage.known if since is None else stage.known[stage.known.day >= since]
+    forecasts = stage.forecasts.assign(**{PSE: stage.known.pse}).loc[known.index]
+    ours = daily_mae(known.load, forecasts[model], known.day)
+    theirs = daily_mae(known.load, forecasts[reference], known.day)
+    statistic, _ = diebold_mariano(ours, theirs)
+    mean = float((ours - theirs).mean())
+    if mean == 0:
+        return 0.0, 0.0
+    return mean, 1.96 * abs(mean / statistic)
+
+
+def removed_chart(stage: Stage, theme: Theme) -> Figure:
+    """Change in MAE after dropping one feature group from the full set."""
+    models = _group_models(stage)
+    later = stage.later_mae()
+    # Single groups only, in the order of what the first model loses without them.
+    groups = [g for g in GROUP_LABELS if f"{models[0]} without {g}" in stage.names]
+    groups.sort(key=lambda g: later[f"{models[0]} without {g}"], reverse=True)
+    fig, axes = plt.subplots(1, len(models), figsize=(8.4, 1.4 + 0.26 * len(groups)), sharey=True,
+                             sharex=True, squeeze=False)  # fmt: skip
+    for ax, model in zip(axes[0], models, strict=True):
+        full = [n for n in stage.names if n.startswith(f"{model} + ")][-1]
+        for row, group in enumerate(groups):
+            mean, half = paired_gap(stage, f"{model} without {group}", full, LATER)
+            colour = theme.quiet if abs(mean) < half else theme.red if mean > 0 else theme.blue
+            ax.hlines(row, mean - half, mean + half, color=colour, linewidth=2)
+            _dots(ax, theme, [mean], [row], colour)
+        ax.axvline(0, color=theme.muted, linewidth=1)
+        _style(ax, theme, LABELS[model], grid="x")
+        ax.set_yticks(range(len(groups)), [GROUP_LABELS[g] for g in groups], color=theme.ink)
+        ax.xaxis.set_major_formatter(signed)
+    axes[0][0].set_ylim(len(groups) - 0.5, -0.5)
+    axes[0][0].xaxis.set_major_locator(MaxNLocator(4))
+    _finish(fig, theme, "Change in error after removing one group of features, MW",
+            "February to December, with 95% intervals. Red means worse without it, blue better, "
+            "grey too close to call.")  # fmt: skip
+    return fig
+
+
+def typical_week(stage: Stage, model: str) -> pd.Timestamp:
+    """Monday of the week whose error is the median one, so the example is not hand-picked."""
+    error = stage.errors()[model].abs()
+    monday = stage.known.day - pd.to_timedelta(stage.known.day.dt.dayofweek, unit="D")
+    weekly = error.groupby(monday).agg(["mean", "size"])
+    full = weekly[weekly["size"] == 168]["mean"].sort_values()
+    return full.index[(len(full) - 1) // 2]
+
+
+def week_chart(stage: Stage, theme: Theme) -> Figure:
+    """Actual demand, the best model and PSE in a week of median difficulty."""
+    model = with_weather(stage)[0]
+    monday = typical_week(stage, model)
+    days = pd.date_range(monday, periods=7)
+    rows = stage.known.day.isin(days)
+    known = stage.known[rows]
+    clock = pd.DatetimeIndex(known.index).tz_convert("Europe/Warsaw").tz_localize(None)
+    fig, ax = plt.subplots(figsize=(8.4, 3.3))
+    ax.plot(clock, known.load / 1000, color=theme.ink, linewidth=1.6, label="actual demand")
+    ax.plot(
+        clock,
+        stage.forecasts.loc[rows, model] / 1000,
+        linewidth=1.8,
+        color=theme.family.get(model, theme.blue),
+        label=f"{LABELS.get(model, model)} forecast",
+    )
+    ax.plot(clock, known.pse / 1000, color=theme.muted, linewidth=1.6, dashes=(4, 2.5),
+            label=LABELS[PSE])  # fmt: skip
+    _style(ax, theme)
+    ax.set_xticks(
+        pd.date_range(monday + pd.Timedelta("12h"), periods=7), [f"{d:%a} {d.day}" for d in days]
+    )
+    ax.margins(x=0)
+    first, last = (f"{d.day} {d:%B}" for d in (days[0], days[-1]))
+    _finish(fig, theme, f"Demand and day-ahead forecasts, {first} to {last} {days[-1].year}, GW",
+            legend=ax.get_legend_handles_labels())  # fmt: skip
+    return fig
+
+
+# README tables
+
+
+def _markdown(header: list[str], rows: Iterable[list[str]]) -> str:
+    lines = ["| " + " | ".join(header) + " |", "| --- " + "| ---: " * (len(header) - 1) + "|"]
+    return "\n".join(lines + ["| " + " | ".join(row) + " |" for row in rows])
+
+
+def score_table(stage: Stage) -> str:
+    mae, later = stage.scores.MAE, stage.later_mae()
+    rows = []
+    for name in mae[[NAIVE, PSE, *with_weather(stage)]].sort_values().index:
+        blind = mae.get(f"{name}, no weather")
+        mean, half = (0.0, 0.0) if name in (NAIVE, PSE) else paired_gap(stage, name, PSE)
+        rows.append([
+            f"**{LABELS[name]}**" if name in (NAIVE, PSE) else LABELS.get(name, name),
+            f"{mae[name]:,.0f}", f"{stage.scores.MAPE[name]:.1f}%",
+            f"{signed(mean)} ± {half:,.0f}" if half else "",
+            f"{later[name]:,.0f}", "" if blind is None else f"{blind:,.0f}",
+        ])  # fmt: skip
+    header = ["Model", "MAE, MW", "MAPE", "vs PSE, MW", "MAE Feb-Dec", "MAE without weather"]
+    return _markdown(header, rows)
+
+
+def metric_table(stage: Stage) -> str:
+    """The remaining metrics from the protocol, folded away in the README."""
+    table = stage.scores.loc[[NAIVE, PSE, *with_weather(stage)]].sort_values("MAE")
+    rows = [[LABELS.get(str(name), str(name)), f"{row.RMSE:,.0f}", signed(row.bias),
+             f"{row.rMAE:.2f}"] for name, row in table.iterrows()]  # fmt: skip
+    return _markdown(["Model", "RMSE, MW", "Bias, MW", "MAE relative to last week"], rows)
+
+
+def option_table(stage: Stage, separator: str, first: str, options: dict[str, str]) -> str:
+    """MAE by model and option, for stages whose names read `<model><separator><option>`.
+
+    Each cell holds the whole year and February to December, the lowest of each in bold.
+    """
+    periods = (stage.scores.MAE, stage.later_mae())
+    models = list(dict.fromkeys(n.rsplit(separator, 1)[0] for n in stage.names))
+    used = [o for o in options if f"{models[0]}{separator}{o}" in stage.names]
+    rows = []
+    for model in sorted(models, key=lambda m: periods[0][f"{m}{separator}{used[0]}"]):
+        names = [f"{model}{separator}{o}" for o in used]
+        best = [mae[names].min() for mae in periods]
+        cells = [
+            " / ".join(
+                f"**{mae[n]:,.0f}**" if mae[n] == low else f"{mae[n]:,.0f}"
+                for mae, low in zip(periods, best, strict=True)
+            )
+            for n in names
+        ]
+        rows.append([LABELS[model], *cells])
+    return _markdown([first, *(options[o] for o in used)], rows)
+
+
+ANCHORS = {
+    "nothing": "demand itself",
+    "lag_recent": "minus latest known day",
+    "lag7": "minus same day last week",
+    "typical": "minus typical day",
+    "lag_same_type": "minus last similar day",
+}
+HALF_LIVES = {
+    "none": "equal weights",
+    **{str(d): f"half-life {d} days" for d in (365, 180, 90, 45)},
+}
+
+
+def replace_block(text: str, name: str, body: str) -> str:
+    """Swap what stands between `<!-- name -->` and `<!-- /name -->`."""
+    pattern = re.compile(rf"(<!-- {name} -->\n).*?(<!-- /{name} -->)", re.DOTALL)
+    if len(pattern.findall(text)) != 1:
+        raise ValueError(f"README needs exactly one {name!r} block")
+    return pattern.sub(lambda m: f"{m[1]}{body}\n{m[2]}", text)
+
+
+def build(source: Path, target: Path) -> dict[str, str]:
+    """Draw every chart the saved results allow and return the README blocks."""
+    figures = target / "docs" / "figures"
+    figures.mkdir(parents=True, exist_ok=True)
+
+    def draw(name: str, chart: Callable[[Stage, Theme], Figure], stage: Stage) -> str:
+        for version, theme in THEMES.items():
+            fig = chart(stage, theme)
+            fig.savefig(figures / f"{name}-{version}.png", dpi=200, transparent=True)
+            plt.close(fig)
+        path = f"docs/figures/{name}"
+        return (f'<picture>\n  <source media="(prefers-color-scheme: dark)" '
+                f'srcset="{path}-dark.png">\n  <img alt="{alt[name]}" src="{path}-light.png">\n'
+                f"</picture>")  # fmt: skip
+
+    alt = {
+        "week": "Actual demand, the best model and the PSE forecast over one week",
+        "models": "Mean absolute error of each model with and without the weather forecast",
+        "months": "Error of each model minus the error of PSE, for each month of 2025",
+        "hours": "Mean absolute error of PSE and three models by hour of the day",
+        "groups": "Change in error after removing one group of features",
+    }
+    names = (
+        "week",
+        "scores",
+        "metrics",
+        "models",
+        "months",
+        "hours",
+        "groups",
+        "anchors",
+        "weights",
+    )
+    blocks = dict.fromkeys(names, NOT_RUN)
+    defaults = load_stage("defaults", source)
+    if defaults:
+        stage = join_stages(defaults, load_stage("chronos", source))
+        blocks |= {
+            "week": draw("week", week_chart, stage),
+            "scores": score_table(stage),
+            "metrics": metric_table(stage),
+            "models": draw("models", model_chart, stage),
+            "months": draw("months", month_chart, stage),
+            "hours": draw("hours", hour_chart, stage),
+        }  # fmt: skip
+    groups, anchors, weights = (load_stage(n, source) for n in ("groups", "anchors", "weights"))
+    if groups and defaults and not same_features(defaults, groups):
+        blocks["groups"] = OUTDATED
+    elif groups:
+        blocks["groups"] = draw("groups", removed_chart, groups)
+    if anchors and defaults and not same_features(defaults, anchors):
+        blocks["anchors"] = OUTDATED
+    elif anchors:
+        blocks["anchors"] = option_table(anchors, " minus ", "MAE, MW", ANCHORS)
+    if weights:
+        blocks["weights"] = option_table(weights, ", half-life ", "MAE, MW", HALF_LIVES)
+    return blocks
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--source", type=Path, default=ROOT, help="checkout that holds data/ and reports/"
+    )
+    source = parser.parse_args(argv).source
+    plt.rcParams["font.family"] = ["Helvetica Neue", "Arial", "DejaVu Sans"]
+    readme = ROOT / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    for name, body in build(source, ROOT).items():
+        status = body.strip("_") if body in (NOT_RUN, OUTDATED) else "ok"
+        if f"<!-- {name} -->" in text:
+            text = replace_block(text, name, body)
+        else:
+            status += " (no place for it in the README)"
+        print(f"{name:10s} {status}")
+    readme.write_text(text, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
