@@ -80,8 +80,9 @@ def groups(table: pd.DataFrame) -> dict[str, pd.Series]:
     return run_all(table, setups)
 
 
-# Seasonal columns are left out because of the groups stage: with less than a year of history they
-# act as a label for "recent" and mislead every model in months it has not seen yet.
+# Seasonal columns are left out because of the groups stage. With a short history they mostly say
+# "recent", and LASSO then extrapolates them into months it has never seen. The trees change by less
+# than 10 MW from February on, so all models keep the same columns.
 CHOSEN = tuple(feature_names(*[g for g in GROUPS if g != "season"]))
 
 ANCHORS = (None, "lag7", "lag_recent", "typical", "expected")
@@ -100,8 +101,8 @@ def anchors(table: pd.DataFrame) -> dict[str, pd.Series]:
     )
 
 
-# Picked in the anchors stage. LASSO and the neural network are best without one.
-ANCHOR: dict[str, str | None] = {"lightgbm": "lag_recent", "catboost": "lag_recent"}
+# The anchors stage showed no gain above 3 MW once the seasonal columns were gone, so from here on
+# every model predicts demand itself.
 FINALISTS = ("lasso", "lightgbm", "catboost", "mlp")
 
 
@@ -110,9 +111,7 @@ def weights(table: pd.DataFrame) -> dict[str, pd.Series]:
     return run_all(
         table,
         {
-            f"{model}, half-life {half_life or 'none'}": Setup(
-                model, CHOSEN, anchor=ANCHOR.get(model), half_life=half_life
-            )
+            f"{model}, half-life {half_life or 'none'}": Setup(model, CHOSEN, half_life=half_life)
             for model in FINALISTS
             for half_life in (None, 365, 180, 90, 45)
         },
@@ -166,7 +165,7 @@ def tune(table: pd.DataFrame, model: str, trials: int, jobs: int) -> None:
 
     def objective(trial: optuna.Trial) -> float:
         half_life = trial.suggest_categorical("half_life", [0, 365, 180, 90])  # 0 means none
-        setup = Setup(model, CHOSEN, suggest(model, trial), ANCHOR.get(model), half_life or None)
+        setup = Setup(model, CHOSEN, suggest(model, trial), half_life=half_life or None)
         error = (walk_forward(table, setup, jobs=jobs) - table.actual).abs()
         trial.set_user_attr("mae_year", float(error.mean()))
         return float(error[selection].mean())
@@ -194,7 +193,7 @@ def tuned_setup(model: str, column: str = "MAE Feb-Dec") -> Setup:
         params["hidden_layer_sizes"] = HIDDEN[str(params.pop("hidden"))]
     if model == "lightgbm":
         params["subsample_freq"] = 1
-    return Setup(model, CHOSEN, params, ANCHOR.get(model), float(half_life) or None)
+    return Setup(model, CHOSEN, params, half_life=float(half_life) or None)
 
 
 def _average(parts: list[pd.Series]) -> pd.Series:
