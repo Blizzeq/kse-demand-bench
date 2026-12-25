@@ -661,6 +661,7 @@ source = { editable = "." }
 dependencies = [
     { name = "catboost" },
     { name = "holidays" },
+    { name = "joblib" },
     { name = "lightgbm" },
     { name = "matplotlib" },
     { name = "numpy" },
@@ -692,6 +693,7 @@ requires-dist = [
     { name = "catboost", specifier = ">=1.2.7" },
     { name = "chronos-forecasting", marker = "extra == 'foundation'", specifier = ">=2.0.0" },
     { name = "holidays", specifier = ">=0.60" },
+    { name = "joblib", specifier = ">=1.4.0" },
     { name = "lightgbm", specifier = ">=4.5.0" },
     { name = "matplotlib", specifier = ">=3.9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.0" },

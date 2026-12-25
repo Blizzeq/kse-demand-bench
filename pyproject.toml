@@ -13,6 +13,7 @@ authors = [{ name = "Jakub Krasuski" }]
 dependencies = [
     "catboost>=1.2.7",
     "holidays>=0.60",
+    "joblib>=1.4.0",
     "lightgbm>=4.5.0",
     "matplotlib>=3.9.0",
     "numpy>=2.0.0",
