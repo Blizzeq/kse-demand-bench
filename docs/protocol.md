@@ -26,8 +26,9 @@ forecast for day D at the same hour, so both sides work with the same clock.
    hyperparameters and ensemble members.
 2. **Hold-out test, 2026-01-01 to 2026-12-20.** Same walk-forward. Scored once, after the
    configuration is frozen. All models are reported, including the ones that lost.
-3. **Forward test, from 2026-12-27** (dropped, see the changes below)**.** The frozen model writes a forecast to `forward/` before the
-   delivery day starts. Past files are never edited. Scoring only adds the actuals.
+3. **Forward test, from 2026-12-27.** Dropped, see the changes below. The frozen model writes a
+   forecast to `forward/` before the delivery day starts. Past files are never edited. Scoring only
+   adds the actuals.
 
 ## Metrics
 
@@ -42,6 +43,13 @@ Newey-West variance, because errors within a day are strongly correlated.
   In January the models have trained on less than six months and have never seen a winter, so that
   month decides the ranking on its own. I made this change after seeing the first 2025 results,
   not before.
+- 2026-12-26: I added three feature groups (`special_days`, `level`, `vs_typical_weather`) after
+  looking at the errors of the first 2025 run. It was weakest on bridge days, around Christmas and
+  on days whose lags came from holidays. The seasonal columns became a separate group at the same
+  time, so that they could be tested on their own.
+- 2026-12-26: I added a version of Hong's regression for short histories, without a trend and with
+  a smooth yearly cycle instead of months. The original needs a full year of data and fails without
+  it. Both versions stay in the tables.
 - 2026-12-26: there will be no forward test. I want to finish this project now instead of running it
   for another month. The 2026 hold-out year is therefore the only test on data that played no part
   in the choices.

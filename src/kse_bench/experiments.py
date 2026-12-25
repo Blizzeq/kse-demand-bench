@@ -80,8 +80,9 @@ def groups(table: pd.DataFrame) -> dict[str, pd.Series]:
     return run_all(table, setups)
 
 
-# Seasonal columns are left out because of the groups stage: with less than a year of history they
-# act as a label for "recent" and mislead every model in months it has not seen yet.
+# Seasonal columns are left out because of the groups stage. With a short history they mostly say
+# "recent", and LASSO then extrapolates them into months it has never seen. The trees change by less
+# than 10 MW from February on, so all models keep the same columns.
 CHOSEN = tuple(feature_names(*[g for g in GROUPS if g != "season"]))
 
 ANCHORS = (None, "lag7", "lag_recent", "typical", "expected")
