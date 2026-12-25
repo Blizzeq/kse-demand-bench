@@ -269,10 +269,7 @@ def against_pse(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.Data
     for name, series in forecasts.items():
         loss = daily_mae(known.actual, series.loc[known.index], known.day)
         rows[name] = {}
-        for label, first in (
-            ("year", known.day.min()),
-            ("Feb-Dec", known.day.min().replace(month=2)),
-        ):
+        for label, first in periods.items():
             statistic, p_value = diebold_mariano(loss[first:], pse[first:])
             rows[name] |= {
                 f"diff {label}": (loss[first:] - pse[first:]).mean(),
