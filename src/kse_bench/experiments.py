@@ -273,6 +273,24 @@ def claim_holdout(reports: Path, work: Path, commit: str) -> None:
     marker.write_text(commit)
 
 
+def same_result(found: float, stored: float, model: str) -> None:
+    if abs(found - stored) > 0.01:
+        raise RuntimeError(
+            f"{model} gives {found:.2f} MW on 2025, the search stored {stored:.2f}. The features, "
+            "the data or the code changed after tuning, so run tune and final again"
+        )
+
+
+def check_tuning_is_current() -> None:
+    """Repeat the winning settings on 2025. They must give the error stored by the search."""
+    table = load_table()
+    selection = table.day >= SELECTION_START
+    for model in FINALISTS:
+        stored = pd.read_csv(OUT / f"tune_{model}.csv")["MAE Feb-Dec"].min()
+        error = (walk_forward(table, tuned_setup(model)) - table.actual).abs()
+        same_result(float(error[selection].mean()), stored, model)
+
+
 def holdout(
     start: str = TEST_START,
     end: str = TEST_END,
@@ -285,6 +303,7 @@ def holdout(
     only when all of them are ready, so nobody can stop halfway because of a result.
     """
     commit = current_commit()
+    check_tuning_is_current()
     claim_holdout(reports, work, commit)
     raw_path = work / "chronos.parquet"
     if not raw_path.exists():
