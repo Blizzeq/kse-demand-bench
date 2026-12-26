@@ -1,0 +1,30 @@
+model,special days,ordinary days,"special days, Feb-Dec","ordinary days, Feb-Dec"
+naive (same hour last week),1753.89,923.79,1825.46,862.97
+PSE,497.96,433.81,495.74,438.05
+hong,1137.89,761.04,887.81,625.64
+"hong, no weather",1046.18,900.05,912.69,795.54
+hong_short,1046.99,674.39,892.86,624.4
+"hong_short, no weather",1177.56,977.5,1095.09,868.96
+lasso,505.75,365.14,470.23,360.46
+"lasso, no weather",553.07,512.39,471.65,491.82
+forest,620.85,501.08,487.62,473.25
+"forest, no weather",681.18,605.79,548.34,572.06
+xgboost,659.39,461.28,548.49,433.88
+"xgboost, no weather",724.44,662.49,656.06,638.23
+lightgbm,614.21,444.45,473.23,419.33
+"lightgbm, no weather",748.73,653.67,663.12,622.07
+catboost,572.9,400.16,469.85,371.5
+"catboost, no weather",691.52,627.34,592.52,596.42
+mlp,489.14,395.6,471.07,394.71
+"mlp, no weather",786.66,719.83,707.69,708.0
+"lasso, tuned",489.53,348.26,467.91,346.64
+"lightgbm, tuned",525.06,400.62,412.94,369.7
+"catboost, tuned",530.58,387.25,420.63,362.16
+"mlp, tuned",487.19,350.6,431.7,342.82
+"chronos-2, no weather",1439.15,506.79,1395.44,508.77
+chronos-2,828.87,393.14,749.22,396.64
+average of lasso and mlp,461.56,325.02,418.34,323.48
+average of four trained models,473.35,338.9,392.81,325.23
+average of all five,460.59,326.73,425.43,319.26
+"average of lasso, mlp and chronos-2",463.15,316.44,469.18,318.1
+number of days,27.0,327.0,20.0,303.0
