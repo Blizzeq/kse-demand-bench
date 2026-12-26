@@ -81,10 +81,10 @@ GROUP_LABELS = {
     "weather_change": "weather change",
     "solar": "solar output",
     "season": "season and trend",
-    "special_days": "days off nearby",
+    "special_days": "nearby days off",
     "level": "recent level",
     "vs_typical_weather": "weather vs typical",
-    "holiday_history": "older holidays",
+    "holiday_history": "holiday history",
 }
 # Fixed in the protocol as the main result, so it is not picked again from the scores.
 MAIN = "average of lasso, mlp and chronos-2"
@@ -212,9 +212,17 @@ def signed(value: float, _: object = None) -> str:
     return "0" if round(value) == 0 else f"{value:+,.0f}".replace("-", "−")
 
 
-def _dots(ax: Axes, theme: Theme, x: ArrayLike, y: ArrayLike, color: str, label: str = "") -> None:
-    ax.plot(x, y, "o", color=color, markersize=8.5, markeredgecolor=theme.edge,
-            markeredgewidth=1.2, label=label, zorder=3)  # fmt: skip
+def _dots(
+    ax: Axes,
+    theme: Theme,
+    x: ArrayLike,
+    y: ArrayLike,
+    color: str,
+    label: str = "",
+    size: float = 8.5,
+) -> None:
+    ax.plot(x, y, "o", color=color, markersize=size, markeredgecolor=theme.edge,
+            markeredgewidth=size / 7, label=label, zorder=3)  # fmt: skip
 
 
 def model_chart(stage: Stage, theme: Theme) -> Figure:
@@ -267,8 +275,7 @@ def month_chart(stage: Stage, theme: Theme) -> Figure:
     ax.set_xticks(range(gap.shape[1]), [calendar.month_abbr[int(m)] for m in gap.columns])
     ax.set_yticks(range(len(names)), [MAIN_LABEL, *map(label, names[1:])], color=theme.ink)
     _finish(fig, theme, "Monthly error compared with PSE, MW",
-            "Model MAE minus PSE MAE. Blue means the model was closer than PSE. "
-            "Colours stop at ±400.")  # fmt: skip
+            "Model MAE minus PSE MAE. Blue means the model was closer than PSE.")  # fmt: skip
     return fig
 
 
@@ -357,7 +364,7 @@ def removed_chart(stage: Stage, theme: Theme) -> Figure:
             mean, half = paired_gap(stage, f"{model} without {group}", full, LATER)
             colour = theme.quiet if abs(mean) < half else theme.red if mean > 0 else theme.blue
             ax.hlines(row, mean - half, mean + half, color=colour, linewidth=2)
-            _dots(ax, theme, [mean], [row], colour)
+            _dots(ax, theme, [mean], [row], colour, size=5)
         ax.axvline(0, color=theme.muted, linewidth=1)
         _style(ax, theme, LABELS[model], grid="x")
         ax.set_yticks(range(len(groups)), [GROUP_LABELS[g] for g in groups], color=theme.ink)
@@ -433,18 +440,18 @@ def score_table(stage: Stage) -> str:
 
 
 def final_table(stage: Stage) -> str:
-    """Tuned models and averages. The interval against PSE is the last column."""
+    """Tuned models and averages. Sorted by the error over the whole year."""
     mae, later = stage.scores.MAE, stage.later_mae()
     rows = []
-    for name in later.sort_values().index:
+    for name in mae.sort_values().index:
         name = str(name)
         known = name in (NAIVE, PSE)
         mean, half = (0.0, 0.0) if known else paired_gap(stage, name, PSE)
         text = f"{label(name)}, tuned" if name.endswith(", tuned") else label(name)
+        versus = f"{signed(mean)} ± {half:,.0f}" if half else ""
         rows.append([f"**{text}**" if known else text, f"{mae[name]:,.0f}",
-                     f"{stage.scores.MAPE[name]:.1f}%", f"{later[name]:,.0f}",
-                     f"{signed(mean)} ± {half:,.0f}" if half else ""])  # fmt: skip
-    return _markdown(["Model", "MAE, MW", "MAPE", "MAE Feb-Dec", "vs PSE, MW"], rows)
+                     f"{stage.scores.MAPE[name]:.1f}%", versus, f"{later[name]:,.0f}"])  # fmt: skip
+    return _markdown(["Model", "MAE, MW", "MAPE", "vs PSE, MW", "MAE Feb-Dec"], rows)
 
 
 def metric_table(stage: Stage) -> str:

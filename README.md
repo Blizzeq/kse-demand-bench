@@ -4,10 +4,11 @@ I forecast electricity demand in the Polish power system (KSE) for every hour of
 compare the result with the forecast that PSE, the grid operator, publishes at the same time. I
 wanted to see how close I could get with public data, and which kind of model gets there.
 
-On 2025 my best forecast misses by 307 MW on average and the PSE forecast by 407 MW. It is a plain
-average of three models, a LASSO, a small neural network and Chronos-2, which comes pretrained and
-which I haven't trained on this data at all. I also used 2025 to choose the inputs and settings, so
-this number is probably a bit optimistic. The test on 2026 will show how much of it holds.
+In 2025 my best forecast misses by 307 MW on average and the PSE forecast by 407 MW. It is a plain
+average of three models, a LASSO, a small neural network and
+[Chronos-2](https://huggingface.co/amazon/chronos-2), which Amazon publishes already trained and
+which I use as it is. I also used 2025 to choose the inputs and settings, so this number is probably
+a bit optimistic. The test on 2026 will show how much of it holds.
 
 <!-- week -->
 <picture>
@@ -20,29 +21,31 @@ I didn't pick this week by hand. It is the one where the average had its median 
 
 ## Results for 2025
 
-MAE is the average miss in megawatts, for a system that uses about 18,000 MW on average.
+MAE is the average miss in megawatts, for a system that uses about 18,000 MW on average. MAPE is the
+same miss as a percentage of demand.
 
 <!-- final -->
-| Model | MAE, MW | MAPE | MAE Feb-Dec | vs PSE, MW |
+| Model | MAE, MW | MAPE | vs PSE, MW | MAE Feb-Dec |
 | --- | ---: | ---: | ---: | ---: |
-| Average of LASSO, neural network and Chronos-2 | 307 | 1.7% | 309 | −100 ± 28 |
-| Average of all five | 316 | 1.8% | 310 | −91 ± 29 |
-| Average of LASSO and neural network | 313 | 1.8% | 315 | −94 ± 28 |
-| Average of the four tuned models | 325 | 1.8% | 316 | −82 ± 30 |
-| Neural network, tuned | 333 | 1.9% | 332 | −74 ± 29 |
-| LASSO, tuned | 348 | 2.0% | 348 | −59 ± 29 |
-| CatBoost, tuned | 388 | 2.2% | 368 | −19 ± 42 |
-| LightGBM, tuned | 407 | 2.3% | 383 | 0 ± 42 |
-| Chronos-2 | 404 | 2.3% | 404 | −3 ± 44 |
-| **PSE forecast** | 407 | 2.3% | 411 |  |
-| **Same hour last week** | 966 | 5.4% | 915 |  |
+| Average of LASSO, neural network and Chronos-2 | 307 | 1.7% | −100 ± 28 | 309 |
+| Average of LASSO and neural network | 313 | 1.8% | −94 ± 28 | 315 |
+| Average of all five | 316 | 1.8% | −91 ± 29 | 310 |
+| Average of the four tuned models | 325 | 1.8% | −82 ± 30 | 316 |
+| Neural network, tuned | 333 | 1.9% | −74 ± 29 | 332 |
+| LASSO, tuned | 348 | 2.0% | −59 ± 29 | 348 |
+| CatBoost, tuned | 388 | 2.2% | −19 ± 42 | 368 |
+| Chronos-2 | 404 | 2.3% | −3 ± 44 | 404 |
+| **PSE forecast** | 407 | 2.3% |  | 411 |
+| LightGBM, tuned | 407 | 2.3% | 0 ± 42 | 383 |
+| **Same hour last week** | 966 | 5.4% |  | 915 |
 <!-- /final -->
 
 The "vs PSE" column is the average daily difference with a 95% interval. When the interval includes
 zero, as it does for CatBoost, Chronos-2 and LightGBM, I can't say who is better. The average of
 three was closer than PSE on 69% of days. I tried four different averages and this one had the
 lowest error, but the other three were at most 8 MW behind it from February to December. Mixing in
-the PSE forecast as well didn't help (312 MW).
+the PSE forecast as well didn't help (312 MW). PSE forecasts 115 MW too high on average, while the
+average of three is almost centred (+3 MW).
 
 ### Month by month
 
@@ -68,7 +71,7 @@ results, and I chose the settings on those eleven months.
 <!-- /hours -->
 
 Everyone struggles around noon, including PSE, and that is also where I gain the most. At night the
-difference is about 40 to 60 MW. The average is better than each of its three models at every hour.
+difference is about 35 to 60 MW. The average is better than each of its three models at every hour.
 
 ### Holidays
 
@@ -131,10 +134,10 @@ monthly levels.
 </picture>
 <!-- /models -->
 
-I ran every model twice, with and without the weather forecast. The neural network suffers most
-without it. For Chronos-2 the second run is past demand alone, without the calendar. The original
-Hong regression doesn't fit on this chart, and it is the only model that does better without
-weather.
+I ran every model twice, with and without the weather forecast and the solar output I expect from
+it. The neural network suffers most without it. For Chronos-2 the second run is past demand alone,
+without the calendar. The original Hong regression doesn't fit on this chart, and it is the only
+model that does better without weather.
 
 ### Which inputs matter
 
@@ -145,12 +148,12 @@ weather.
 </picture>
 <!-- /groups -->
 
-I took the inputs away one group at a time. The holiday history helps all three models. LASSO also
-clearly needs the weather, solar output, the typical day and nearby days off. The two boosting
-models barely react to losing most groups, probably because the groups overlap. Season and trend
-make LASSO and LightGBM worse, which makes sense with less than two years of data, so I left them
-out from here on. There are 39 comparisons in this chart, so one or two that only just clear zero
-can be luck.
+I took the inputs away one group at a time. The holiday history, which is what I learned from 2015
+to 2019, helps all three models. LASSO gets 79 MW worse without the weather and 10 MW worse without
+solar output. LightGBM gets 18 MW worse without the typical day. Otherwise the two boosting models
+barely react to losing a group, probably because the groups overlap. Season and trend make LASSO and
+LightGBM worse, which makes sense with less than two years of data, so I left them out from here on.
+There are 39 comparisons in this chart, so one or two that only just clear zero can be luck.
 
 ### Tuning
 
@@ -162,9 +165,9 @@ can be luck.
 <!-- /tuning -->
 
 I searched the settings of four models with [Optuna](https://optuna.org/), 16 to 60 tries each. The
-neural network and the boosting models gained 15 to 35 MW from it. LASSO gained nothing, because it
-already picks its own penalty during training. Averaging the three models then took another 23 MW
-off the best single one. They make different mistakes, and part of them cancels out.
+neural network and the boosting models gained about 15 to 35 MW from it. LASSO gained nothing,
+because it already picks its own penalty during training. Averaging the three models then took about
+24 MW more off the best single one. They make different mistakes, and part of them cancels out.
 
 <details>
 <summary>What else I tried, and the other metrics</summary>
@@ -225,18 +228,21 @@ I wrote the rules down in [docs/protocol.md](docs/protocol.md) before training t
 later changes are listed at the bottom of that file. The biggest one is that I added some inputs,
 including the holiday history, after looking at the 2025 errors.
 
-Two things I can't fix:
+Three things I can't fix:
 
 - The data starts in June 2024, when PSE changed what it publishes, so for the first half of 2025
   the models meet each season for the first time.
 - PSE sometimes overwrites old values. I can't check that the history I downloaded is exactly what
   was available at 09:00 on the day.
+- Chronos-2 came out in October 2025, so it may have seen some 2025 demand in its own training. It
+  can't have seen 2026.
 
 ## The test on 2026
 
-I haven't run it yet. No choice above used any result from 2026. I will score the year once, with
-the settings frozen, and the result that counts is the error of the average of three over the whole
-period. All the other models will be listed next to it, including the ones that lose.
+I haven't run it yet. No choice above used any result from 2026. I will score 1 January to 20
+December 2026 once, with the settings frozen, and the result that counts is the error of the average
+of three over the whole period. All the other models will be listed next to it, including the ones
+that lose.
 
 ## Running it
 
@@ -258,9 +264,9 @@ uv run python -m kse_bench.experiments final
 uv run python -m kse_bench.figures
 ```
 
-This downloads the data, runs the 2025 backtest and redraws the tables and charts above. The
-results of the tuning are already in `reports/`, so you can skip those four lines. The Chronos-2 step
-is written for a Mac with Apple Silicon. `uv run pytest` runs the tests.
+This downloads the data, runs the 2025 backtest and redraws the tables and charts above. The results
+of the tuning are already in `reports/`, so you can skip those four lines. The Chronos-2 step is
+written for a Mac with Apple Silicon. `uv run pytest` runs the tests.
 
 ## Data
 
