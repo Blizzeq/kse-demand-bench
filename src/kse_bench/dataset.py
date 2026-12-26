@@ -82,3 +82,13 @@ def add_local_clock(index: pd.DatetimeIndex) -> pd.DataFrame:
     return pd.DataFrame(
         {"day": local.normalize().tz_localize(None), "hour": local.hour}, index=index
     )
+
+
+def to_day_hour(series: pd.Series) -> pd.DataFrame:
+    """Day by local hour. The repeated October hour is averaged, the missing March one filled."""
+    frame = add_local_clock(pd.DatetimeIndex(series.index)).assign(value=series)
+    wide = frame.pivot_table(index="day", columns="hour", values="value", dropna=False)
+    wide = wide.asfreq("D").reindex(columns=range(24))
+    spring = wide[2].isna() & wide[1].notna() & wide[3].notna()
+    wide.loc[spring, 2] = (wide.loc[spring, 1] + wide.loc[spring, 3]) / 2
+    return wide

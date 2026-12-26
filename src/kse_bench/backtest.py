@@ -13,6 +13,7 @@ from .dataset import blend_weather, load_demand, load_weather
 from .features import GROUPS, build_features, feature_names
 from .metrics import summary
 from .models import make_model
+from .special_days import load_factors
 
 # The 28-day lag needs four weeks of history, so training starts after them.
 TRAIN_START = pd.Timestamp(DATA_START) + pd.Timedelta(days=28)
@@ -44,7 +45,7 @@ def load_table(
     demand = demand[demand.index < stop]
     days = pd.date_range(DATA_START, end, freq="D")
     blended = blend_weather(weather or load_weather())
-    table = build_features(demand, blended, days, weather_age=weather_age)
+    table = build_features(demand, blended, days, weather_age=weather_age, special=load_factors())
     return table.join(demand[["load", "pse"]].rename(columns={"load": "actual"}))
 
 

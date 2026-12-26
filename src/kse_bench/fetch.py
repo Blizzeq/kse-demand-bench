@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import time
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from .config import CITIES, DATA_END, DATA_START, NWP_MODELS, RAW_DIR, WEATHER_V
 # kse-load: actual and forecast demand. his-wlk-cal: settled generation incl. solar and wind.
 PSE_REPORTS = ("kse-load", "his-wlk-cal")
 PSE_URL = "https://api.raporty.pse.pl/api"
+# European hourly demand for 2015-2020, collected from ENTSO-E by Open Power System Data.
+OPSD_URL = "https://data.open-power-system-data.org/time_series/2020-10-06/time_series_60min_singleindex.csv"
 OPEN_METEO_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 
 # Use the operating system certificate store, so TLS also works behind an inspecting proxy.
@@ -70,6 +73,14 @@ def fetch_weather(nwp: str, start: str, end: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def fetch_older_demand() -> pd.DataFrame:
+    """Polish demand from 2015 to 2020. The full file has 130 MB, only one column is kept."""
+    column = "PL_load_actual_entsoe_transparency"
+    content = io.BytesIO(_get(OPSD_URL).content)
+    raw = pd.read_csv(content, usecols=["utc_timestamp", column], parse_dates=["utc_timestamp"])
+    return raw.rename(columns={column: "load"}).dropna()
+
+
 def fetch_all(raw_dir: Path = RAW_DIR, force: bool = False) -> None:
     raw_dir.mkdir(parents=True, exist_ok=True)
     for report in PSE_REPORTS:
@@ -77,6 +88,10 @@ def fetch_all(raw_dir: Path = RAW_DIR, force: bool = False) -> None:
         if force or not target.exists():
             fetch_pse(report).to_parquet(target)
             print(f"saved {target.name}", flush=True)
+    target = raw_dir / "opsd_poland_load.parquet"
+    if force or not target.exists():
+        fetch_older_demand().to_parquet(target)
+        print(f"saved {target.name}", flush=True)
     # Two weeks of extra history feed the smoothed-temperature features.
     weather_start = str((pd.Timestamp(DATA_START) - pd.Timedelta(days=14)).date())
     weather_end = str((pd.Timestamp(DATA_END) + pd.Timedelta(days=1)).date())
