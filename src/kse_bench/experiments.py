@@ -32,6 +32,7 @@ from .config import (
 from .features import GROUPS, feature_names
 from .metrics import daily_mae, diebold_mariano
 from .models import MODELS
+from .special_days import day_keys
 
 OUT = REPORTS_DIR / "backtest_2025"
 
@@ -206,7 +207,8 @@ def tune(table: pd.DataFrame, model: str, trials: int, jobs: int) -> None:
 
 def tuned_setup(model: str, column: str = "MAE Feb-Dec") -> Setup:
     """The best trial of a finished search, by the given column."""
-    trials = pd.read_csv(OUT / f"tune_{model}.csv")
+    # Without this option pandas may change the last digit, and trees react even to that.
+    trials = pd.read_csv(OUT / f"tune_{model}.csv", float_precision="round_trip")
     best = trials.iloc[int(trials[column].argmin())].drop(["trial", "MAE", "MAE Feb-Dec"]).to_dict()
     half_life = best.pop("half_life")
     params = {
@@ -326,6 +328,8 @@ def holdout(
     board = save("holdout", table, forecasts, folder=reports)
     versus.round(4).to_csv(reports / "holdout_vs_pse.csv", index_label="model")
     blend.round(4).to_csv(reports / "blend_with_pse.csv", index_label="model")
+    days = by_day_type(table, forecasts)
+    days.round(2).to_csv(reports / "holdout_by_day_type.csv", index_label="model")
     (reports / "commit.txt").write_text(commit + "\n")
     print(board.round(2).to_string(), versus.round(3).to_string(), sep="\n\n")
 
@@ -348,6 +352,25 @@ def against_pse(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.Data
             }
         rows[name]["days better"] = float((loss < pse).mean())
     return pd.DataFrame(rows).T
+
+
+def by_day_type(table: pd.DataFrame, forecasts: dict[str, pd.Series]) -> pd.DataFrame:
+    """MAE on special days, as `special_days.day_keys` names them, and on all the others."""
+    known = table.loc[next(iter(forecasts.values())).index]
+    names = day_keys(pd.DatetimeIndex(known.day.unique()))
+    special = known.day.map(names != "").to_numpy(dtype=bool)
+    later = (known.day.dt.month > 1).to_numpy()
+    masks = {
+        "special days": special,
+        "ordinary days": ~special,
+        "special days, Feb-Dec": special & later,
+        "ordinary days, Feb-Dec": ~special & later,
+    }
+    rows = {"naive (same hour last week)": known.lag7, "PSE": known.pse} | forecasts
+    errors = pd.DataFrame(rows).sub(known.actual, axis=0).abs()
+    board = pd.DataFrame({label: errors[mask].mean() for label, mask in masks.items()})
+    board.loc["number of days"] = [known.day[mask].nunique() for mask in masks.values()]
+    return board
 
 
 def main(argv: Iterable[str] | None = None) -> None:
@@ -382,6 +405,9 @@ def main(argv: Iterable[str] | None = None) -> None:
         versus = against_pse(table, forecasts)
         versus.round(4).to_csv(OUT / "final_vs_pse.csv", index_label="model")
         print(versus.round(3).to_string())
+        days = by_day_type(table, forecasts)
+        days.round(2).to_csv(OUT / "final_by_day_type.csv", index_label="model")
+        print(days.round(1).to_string())
         blend = scoreboard(table, blend_with_pse(table, forecasts[MAIN_MODEL]))
         blend.round(4).to_csv(OUT / "blend_with_pse.csv", index_label="model")
         print(blend.round(2).to_string())
