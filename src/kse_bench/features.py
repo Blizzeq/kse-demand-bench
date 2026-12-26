@@ -12,7 +12,7 @@ import pandas as pd
 from .calendar import calendar_table, solar_elevation
 from .config import LAST_KNOWN_HOUR, LOCAL_TZ
 from .dataset import add_local_clock, to_day_hour
-from .special_days import day_factors
+from .special_days import NO_HISTORY, HolidayHistory, day_factors, drop_against_weekday
 
 LAGS = (2, 3, 4, 5, 6, 7, 8, 14, 21, 28)
 PV_WINDOW = 14
@@ -98,13 +98,13 @@ def build_features(
     weather: pd.DataFrame,
     days: pd.DatetimeIndex,
     weather_age: int = 2,
-    special: pd.DataFrame | None = None,
+    holiday_history: HolidayHistory = NO_HISTORY,
 ) -> pd.DataFrame:
     """Features for every hour of the given local days, indexed by UTC hour start.
 
     `demand` needs `load` and `pv`, with NaN wherever the value is not known yet.
     `weather_age=2` is the honest setting. 1 and 0 exist only to measure what leakage would buy.
-    `special` holds the 2015-2019 holiday factors. Without it every day counts as ordinary.
+    `holiday_history` holds the patterns of 2015-2019. Without it every day counts as ordinary.
     """
     start = days.min().tz_localize(LOCAL_TZ).tz_convert("UTC")
     stop = (days.max() + pd.Timedelta(days=1)).tz_localize(LOCAL_TZ).tz_convert("UTC")
@@ -187,14 +187,12 @@ def build_features(
     out["expected"] = out.typical * out.level_ratio
 
     # How much demand dropped on days like this one in 2015-2019, and on the days the lags use.
-    if special is None:
-        special = pd.DataFrame(index=pd.Index([], dtype=str), columns=range(24), dtype=float)
     around = pd.date_range(days.min() - pd.Timedelta(days=7), days.max(), freq="D")
-    factors = day_factors(around, special)
-    out["special_factor"] = at(factors, 0)
+    out["special_factor"] = at(day_factors(around, holiday_history), 0)
     out["special_effect"] = (out.special_factor - 1) * out.typical
+    drop = drop_against_weekday(around, holiday_history)
     for lag in (1, 2, 7):
-        out[f"special_d{lag}"] = daily(factors.mean(axis=1), lag)
+        out[f"special_d{lag}"] = daily(drop, lag)
 
     # Weather for day D, always the vintage available at the issue time.
     asof = AsOfWeather(weather, rows, age=weather_age)
