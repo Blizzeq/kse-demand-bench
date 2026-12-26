@@ -5,6 +5,7 @@ import pytest
 from kse_bench import backtest
 from kse_bench.backtest import Setup, fit_window, walk_forward
 from kse_bench.config import check_period
+from kse_bench.experiments import claim_holdout, same_result
 from kse_bench.features import build_features, feature_names
 from kse_bench.models import MODELS, make_model
 
@@ -53,3 +54,21 @@ def test_scoreboard_contains_both_references(table):
     board = backtest.scoreboard(table, {"mine": forecast})
     assert board.index.tolist() == ["naive (same hour last week)", "PSE", "mine"]
     assert np.isclose(board.loc["mine", "MAE"], 10)
+
+
+def test_hold_out_runs_once_and_from_one_commit(tmp_path):
+    reports, work = tmp_path / "reports", tmp_path / "work"
+    claim_holdout(reports, work, "abc")
+    claim_holdout(reports, work, "abc")  # an interrupted run may continue
+    with pytest.raises(RuntimeError, match="started from abc"):
+        claim_holdout(reports, work, "def")
+    reports.mkdir()
+    (reports / "holdout.csv").touch()
+    with pytest.raises(RuntimeError, match="scored once"):
+        claim_holdout(reports, work, "abc")
+
+
+def test_settings_tuned_on_old_features_are_refused():
+    same_result(350.001, 350.0, "lasso")
+    with pytest.raises(RuntimeError, match="run tune and final again"):
+        same_result(352.0, 350.0, "lasso")

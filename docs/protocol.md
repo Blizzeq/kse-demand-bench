@@ -17,6 +17,7 @@ forecast for day D at the same hour, so both sides work with the same clock.
 | Weather for day D | forecast made at least 48 h before each hour | A 24 h old forecast for D 18:00 would come from D-1 18:00, after the issue time |
 | Weather for D-1 | forecast made at least 24 h before each hour | Same reasoning |
 | Weather up to D-2 | latest model run | Already in the past |
+| Demand from 2015 to 2019 | all of it | Long past. Only used to see how much demand drops on holidays |
 | PSE forecast for D | not used as a feature | It is the benchmark. One separate experiment blends it in and is labelled as such |
 
 ## How the data is split
@@ -40,8 +41,8 @@ The code enforces this. Scoring any day of 2026 raises an error unless it is ask
 training stops two days before the first forecast day, and tests check both.
 
 Chronos-2 is not trained on this data at all. Its weights were published on 2025-10-30, so they
-cannot contain anything from 2026. They may contain public series that overlap with 2025, which I
-cannot check, so its 2025 result deserves less trust than its 2026 result.
+cannot contain anything from 2026. They may have seen public series that overlap with 2025, so its
+2025 result deserves less trust than its 2026 result.
 
 ## Metrics
 
@@ -63,6 +64,14 @@ Newey-West variance, because errors within a day are strongly correlated.
 - 2026-12-26: I added a version of Hong's regression for short histories, without a trend and with
   a smooth yearly cycle instead of months. The original needs a full year of data and fails without
   it. Both versions stay in the tables.
+- 2026-12-26: I added holiday patterns from 2015 to 2019 (group `holiday_history`). My demand data
+  starts in June 2024, so on 2025 the models met their first Easter and first May weekend without
+  ever having seen one, and those days had the largest errors. The older data comes from Open Power
+  System Data. I take only ratios from it, for example that Easter Saturday is about 11% below an
+  ordinary Saturday.
+- 2026-12-26: I fixed what counts as the main result before opening 2026. It is the MAE over the
+  whole 2026 period of the plain average of LASSO, the neural network and Chronos-2. The code now
+  runs that test once, from a clean commit, and refuses to repeat it.
 - 2026-12-26: the original plan had a third stage, a forward test that would publish forecasts from
   2026-12-27 before each day started. I dropped it, because I want to finish this project now. What
   I wanted from it, forecasts for days the model has never seen, is what the 2026 test does.

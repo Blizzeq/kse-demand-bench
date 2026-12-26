@@ -1,0 +1,5 @@
+model,MAE,MAPE,RMSE,bias,rMAE,MAE Feb-Dec
+naive (same hour last week),966.185,5.4438,1469.5785,-20.502,1.0,915.0639
+PSE,407.0501,2.2921,559.6882,114.7766,0.4213,411.0577
+"average of lasso, mlp and chronos-2",306.685,1.7306,408.4286,3.0449,0.3174,308.8356
+main model averaged with PSE,312.0777,1.7571,423.8123,58.9108,0.323,313.9203

@@ -11,7 +11,8 @@ import pandas as pd
 
 from .calendar import calendar_table, solar_elevation
 from .config import LAST_KNOWN_HOUR, LOCAL_TZ
-from .dataset import add_local_clock
+from .dataset import add_local_clock, to_day_hour
+from .special_days import NO_HISTORY, HolidayHistory, day_factors, drop_against_weekday
 
 LAGS = (2, 3, 4, 5, 6, 7, 8, 14, 21, 28)
 PV_WINDOW = 14
@@ -35,25 +36,18 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "temp_vs_d2", "temp_vs_week", "radiation_vs_d2", "radiation_vs_week", "temp_day_vs_week",
     ),
     "solar": ("sun_height", "pv_yield", "pv_expected", "pv_vs_d2", "pv_vs_week"),
-    # The three groups below came out of the error analysis of the first 2025 backtest.
+    # The groups below came out of the error analysis of the first 2025 backtest.
     "special_days": ("off_d2", "off_d7", "off_days_week", "half_working"),
     "level": ("morning_vs_typical", "level_ratio", "expected"),
     "vs_typical_weather": ("temp_vs_typical", "radiation_vs_typical", "pv_vs_typical"),
+    "holiday_history": (
+        "special_factor", "special_effect", "special_d1", "special_d2", "special_d7",
+    ),
 }  # fmt: skip
 
 
 def feature_names(*groups: str) -> list[str]:
     return [name for group in (groups or tuple(GROUPS)) for name in GROUPS[group]]
-
-
-def _pivot(series: pd.Series, clock: pd.DataFrame) -> pd.DataFrame:
-    """Day by local hour. The repeated October hour is averaged, the missing March one filled."""
-    frame = clock.assign(value=series)
-    wide = frame.pivot_table(index="day", columns="hour", values="value", dropna=False)
-    wide = wide.asfreq("D").reindex(columns=range(24))
-    spring = wide[2].isna() & wide[1].notna() & wide[3].notna()
-    wide.loc[spring, 2] = (wide.loc[spring, 1] + wide.loc[spring, 3]) / 2
-    return wide
 
 
 class AsOfWeather:
@@ -100,12 +94,17 @@ def _reference_days(cal: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_features(
-    demand: pd.DataFrame, weather: pd.DataFrame, days: pd.DatetimeIndex, weather_age: int = 2
+    demand: pd.DataFrame,
+    weather: pd.DataFrame,
+    days: pd.DatetimeIndex,
+    weather_age: int = 2,
+    holiday_history: HolidayHistory = NO_HISTORY,
 ) -> pd.DataFrame:
     """Features for every hour of the given local days, indexed by UTC hour start.
 
     `demand` needs `load` and `pv`, with NaN wherever the value is not known yet.
     `weather_age=2` is the honest setting. 1 and 0 exist only to measure what leakage would buy.
+    `holiday_history` holds the patterns of 2015-2019. Without it every day counts as ordinary.
     """
     start = days.min().tz_localize(LOCAL_TZ).tz_convert("UTC")
     stop = (days.max() + pd.Timedelta(days=1)).tz_localize(LOCAL_TZ).tz_convert("UTC")
@@ -133,7 +132,7 @@ def build_features(
     out["trend"] = (day - pd.Timestamp("2024-06-14")).days
 
     # Demand history.
-    load = _pivot(demand["load"], add_local_clock(demand.index))
+    load = to_day_hour(demand["load"])
     for lag in LAGS:
         out[f"lag{lag}"] = at(load, lag)
     full_day = load.mean(axis=1, skipna=False)
@@ -187,6 +186,14 @@ def build_features(
     out["level_ratio"] = out.level_ratio.fillna(1.0)
     out["expected"] = out.typical * out.level_ratio
 
+    # How much demand dropped on days like this one in 2015-2019, and on the days the lags use.
+    around = pd.date_range(days.min() - pd.Timedelta(days=7), days.max(), freq="D")
+    out["special_factor"] = at(day_factors(around, holiday_history), 0)
+    out["special_effect"] = (out.special_factor - 1) * out.typical
+    drop = drop_against_weekday(around, holiday_history)
+    for lag in (1, 2, 7):
+        out[f"special_d{lag}"] = daily(drop, lag)
+
     # Weather for day D, always the vintage available at the issue time.
     asof = AsOfWeather(weather, rows, age=weather_age)
     out["temp"] = asof.now("temperature_2m")
@@ -203,9 +210,8 @@ def build_features(
     out["radiation_day"] = out.radiation.groupby(day).transform("mean")
 
     # How day D differs from the days the demand lags come from.
-    past_clock = add_local_clock(weather.index)
-    temp_past = _pivot(weather["temperature_2m_v0"], past_clock)
-    rad_past = _pivot(weather["shortwave_radiation_v0"], past_clock)
+    temp_past = to_day_hour(weather["temperature_2m_v0"])
+    rad_past = to_day_hour(weather["shortwave_radiation_v0"])
     out["temp_vs_d2"] = out.temp - at(temp_past, 2)
     out["temp_vs_week"] = out.temp - at(temp_past, 7)
     out["radiation_vs_d2"] = out.radiation - at(rad_past, 2)
@@ -217,7 +223,7 @@ def build_features(
 
     # MW of solar output the national fleet delivers per W/m2, learned from D-16 to D-3.
     out["sun_height"] = solar_elevation(rows)
-    pv = _pivot(demand["pv"], add_local_clock(demand.index))
+    pv = to_day_hour(demand["pv"])
     pv_sum = pv.sum(axis=1, min_count=20).rolling(PV_WINDOW, min_periods=7).mean()
     rad_sum = rad_past.sum(axis=1, min_count=20).rolling(PV_WINDOW, min_periods=7).mean()
     out["pv_yield"] = daily(pv_sum / rad_sum, 3)
