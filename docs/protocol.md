@@ -69,6 +69,11 @@ Newey-West variance, because errors within a day are strongly correlated.
   ever having seen one, and those days had the largest errors. The older data comes from Open Power
   System Data. I take only ratios from it, for example that Easter Saturday is about 11% below an
   ordinary Saturday.
+- 2026-12-26: a review found two mistakes in the new holiday features, and I fixed both. Days around
+  a holiday that falls on a Sunday were treated as special, although nobody gets a day off then. The
+  lag days compared a holiday with a Sunday instead of the same weekday, so a holiday in the middle
+  of the week looked almost ordinary. After the fix I reran every 2025 stage that uses the features
+  and tuned all four models again. 2026 stayed closed.
 - 2026-12-26: I fixed what counts as the main result before opening 2026. It is the MAE over the
   whole 2026 period of the plain average of LASSO, the neural network and Chronos-2. The code now
   runs that test once, from a clean commit, and refuses to repeat it.
@@ -78,6 +83,8 @@ Newey-West variance, because errors within a day are strongly correlated.
 - 2026-12-26: I described the split in more detail, including the monthly retraining in 2026. The
   rules did not change. No error on 2026 had been computed at that point. The only things I had
   looked at were counts of missing values and the range of the weather columns.
+- 2026-12-26: I froze the settings. They are the best trials in `reports/backtest_2025/tune_*.csv`
+  and the 70 features in `CHOSEN`. The 2026 test runs from the commit that adds this line.
 
 ## Known limits
 
