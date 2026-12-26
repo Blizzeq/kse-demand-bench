@@ -188,7 +188,7 @@ def build_features(
 
     # How much demand dropped on days like this one in 2015-2019, and on the days the lags use.
     if special is None:
-        special = pd.DataFrame(columns=range(24), dtype=float)
+        special = pd.DataFrame(index=pd.Index([], dtype=str), columns=range(24), dtype=float)
     around = pd.date_range(days.min() - pd.Timedelta(days=7), days.max(), freq="D")
     factors = day_factors(around, special)
     out["special_factor"] = at(factors, 0)

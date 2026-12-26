@@ -86,7 +86,14 @@ def load_factors(raw_dir: Path = RAW_DIR) -> pd.DataFrame:
 
 
 def day_factors(days: pd.DatetimeIndex, factors: pd.DataFrame) -> pd.DataFrame:
-    """Hourly factor for each day, 1.0 on ordinary days and on special days without history."""
-    table = factors.reindex(day_keys(days).to_numpy()).fillna(1.0)
-    table.index = days
-    return table
+    """Hourly factor for each day, 1.0 on ordinary days.
+
+    A date around New Year may never have fallen on the same kind of weekday in 2015-2019. It then
+    gets the mean of the same date on other weekdays.
+    """
+    keys = day_keys(days)
+    table = factors.reindex(keys.to_numpy())
+    dated = factors[factors.index.str.fullmatch(r"\d{4}-\w+")]
+    same_date = dated.groupby(dated.index.str[:4]).mean().reindex(keys.str[:4].to_numpy())
+    table.index = same_date.index = days
+    return table.fillna(same_date).fillna(1.0)

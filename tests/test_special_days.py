@@ -36,6 +36,12 @@ def test_ordinary_and_unknown_days_keep_factor_one():
     assert table.mean(axis=1).round(6).tolist() == [0.8, 1.0, 1.0]
 
 
+def test_new_year_date_on_a_new_weekday_uses_the_same_date():
+    factors = pd.DataFrame([[0.8] * 24, [0.9] * 24], index=["1227-work", "1227-off"])
+    table = day_factors(pd.DatetimeIndex(["2025-12-27", "2025-12-28"]), factors)
+    assert table.mean(axis=1).round(6).tolist() == [0.85, 1.0]
+
+
 def test_features_use_the_factor_of_the_day_and_of_the_lags(demand, weather):
     factors = pd.DataFrame(0.8, index=["easter-1"], columns=range(24))
     days = pd.DatetimeIndex(["2025-04-19", "2025-04-20", "2025-04-21", "2025-04-26"])
