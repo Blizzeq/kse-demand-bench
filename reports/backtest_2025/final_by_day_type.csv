@@ -1,0 +1,13 @@
+model,special days,ordinary days,"special days, Feb-Dec","ordinary days, Feb-Dec"
+naive (same hour last week),2152.17,824.3,2154.3,783.75
+PSE,458.19,400.93,448.13,407.13
+"lasso, tuned",500.36,330.06,477.65,334.03
+"lightgbm, tuned",578.47,386.69,516.85,368.74
+"catboost, tuned",546.04,369.39,485.03,355.41
+"mlp, tuned",462.16,317.48,461.58,318.65
+chronos-2,779.05,359.29,774.5,365.15
+average of lasso and mlp,441.46,298.16,429.16,302.5
+average of four trained models,424.15,312.91,392.51,308.33
+average of all five,429.58,302.46,399.36,300.68
+"average of lasso, mlp and chronos-2",443.87,290.27,433.94,295.58
+number of days,39.0,326.0,32.0,302.0
