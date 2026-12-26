@@ -21,7 +21,7 @@ def _raw(series: pd.DataFrame) -> pd.DataFrame:
 @pytest.fixture
 def source(tmp_path: Path, demand: pd.DataFrame) -> Path:
     """A checkout with one finished stage in the layout `kse_bench.experiments` writes."""
-    for folder in ("data/raw", "data/processed", "reports/backtest_2025"):
+    for folder in ("data/raw", "data/processed", "reports/backtest_2025", "reports/holdout_2026"):
         (tmp_path / folder).mkdir(parents=True)
     renamed = demand.rename(columns={"load": "load_actual", "pse": "load_fcst"})
     _raw(renamed[["load_actual", "load_fcst"]]).to_parquet(
@@ -47,8 +47,9 @@ def _save(root: Path, stage: str, demand: pd.DataFrame, noise: dict[str, float],
     naive = pd.Series(local.reindex(clock).to_numpy(), known.index)
     rows = {figures.NAIVE: naive, figures.PSE: known.pse, **forecasts}
     scores = pd.DataFrame({n: summary(known.load, f, naive) for n, f in rows.items()}).T
-    scores.round(4).to_csv(root / f"reports/backtest_2025/{stage}.csv", index_label="model")
-    forecasts.to_parquet(root / f"data/processed/backtest_2025_{stage}.parquet")
+    folder = "holdout_2026" if stage == figures.HOLDOUT else "backtest_2025"
+    scores.round(4).to_csv(root / f"reports/{folder}/{stage}.csv", index_label="model")
+    forecasts.to_parquet(root / f"data/processed/{folder}_{stage}.parquet")
 
 
 def test_missing_stages_stay_marked_as_not_run(source: Path, tmp_path: Path) -> None:
@@ -93,6 +94,9 @@ def finished(source: Path, demand: pd.DataFrame) -> Path:
                         index=[figures.PSE, figures.MAIN, *(f"{m}, tuned" for m in MODELS),
                                "chronos-2", "number of days"])  # fmt: skip
     days.to_csv(source / "reports/backtest_2025/final_by_day_type.csv", index_label="model")
+    days.to_csv(source / "reports/holdout_2026/holdout_by_day_type.csv", index_label="model")
+    _save(source, "holdout", demand, {"lasso": 50, "lasso, no weather": 90, "chronos-2": 50}
+          | {f"{m}, tuned": 30 for m in MODELS} | {figures.MAIN: 20})  # fmt: skip
     return source
 
 
@@ -104,7 +108,21 @@ def test_every_block_is_filled_after_tuning(finished: Path, tmp_path: Path) -> N
     blocks = figures.build(finished, tmp_path)
     assert not {figures.NOT_RUN, figures.OUTDATED} & set(blocks.values())
     assert "tuning-dark.png" in blocks["tuning"]
-    assert blocks["final"].count(" ± ") == 6
+    assert blocks["test"].count(" ± ") == 7
+
+
+def test_main_table_keeps_every_model_and_both_years(finished: Path, tmp_path: Path) -> None:
+    rows = figures.build(finished, tmp_path)["test"].splitlines()[2:]
+    names = [row.split("|")[1].strip(" *") for row in rows]
+    assert names[0] == figures.LABELS[figures.MAIN]
+    assert {"LASSO", "LASSO, tuned", "PSE forecast", "Same hour last week"} <= set(names)
+    assert all(row.split("|")[5].strip() for row in rows)
+
+
+def test_missing_results_leave_the_readme_alone() -> None:
+    text = "<!-- x -->\nkept\n<!-- /x -->"
+    assert figures.fill(text, {"x": figures.NOT_RUN}) == text
+    assert "kept" not in figures.fill(text, {"x": figures.OUTDATED})
 
 
 def test_later_stages_must_use_the_chosen_features(
