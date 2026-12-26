@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from kse_bench import figures
+from kse_bench.experiments import MAIN_MODEL
 from kse_bench.metrics import summary
 
 
@@ -20,7 +21,7 @@ def _raw(series: pd.DataFrame) -> pd.DataFrame:
 @pytest.fixture
 def source(tmp_path: Path, demand: pd.DataFrame) -> Path:
     """A checkout with one finished stage in the layout `kse_bench.experiments` writes."""
-    for folder in ("data/raw", "data/processed", "reports/backtest_2025"):
+    for folder in ("data/raw", "data/processed", "reports/backtest_2025", "reports/holdout_2026"):
         (tmp_path / folder).mkdir(parents=True)
     renamed = demand.rename(columns={"load": "load_actual", "pse": "load_fcst"})
     _raw(renamed[["load_actual", "load_fcst"]]).to_parquet(
@@ -46,14 +47,15 @@ def _save(root: Path, stage: str, demand: pd.DataFrame, noise: dict[str, float],
     naive = pd.Series(local.reindex(clock).to_numpy(), known.index)
     rows = {figures.NAIVE: naive, figures.PSE: known.pse, **forecasts}
     scores = pd.DataFrame({n: summary(known.load, f, naive) for n, f in rows.items()}).T
-    scores.round(4).to_csv(root / f"reports/backtest_2025/{stage}.csv", index_label="model")
-    forecasts.to_parquet(root / f"data/processed/backtest_2025_{stage}.parquet")
+    folder = "holdout_2026" if stage == figures.HOLDOUT else "backtest_2025"
+    scores.round(4).to_csv(root / f"reports/{folder}/{stage}.csv", index_label="model")
+    forecasts.to_parquet(root / f"data/processed/{folder}_{stage}.parquet")
 
 
 def test_missing_stages_stay_marked_as_not_run(source: Path, tmp_path: Path) -> None:
     blocks = figures.build(source, tmp_path)
     pending = {name for name, body in blocks.items() if body == figures.NOT_RUN}
-    assert pending == {"groups", "anchors", "weights"}
+    assert pending == set(blocks) - {"scores", "models"}
     drawn = {path.name for path in (tmp_path / "docs/figures").iterdir()}
     assert {"models-light.png", "models-dark.png"} <= drawn
 
@@ -73,16 +75,70 @@ def test_later_mae_leaves_january_out(source: Path) -> None:
     assert stage.later_mae()["lasso"] < 100 < stage.errors().abs().mean()["lasso"]
 
 
-def test_group_charts_need_the_same_features_as_the_main_table(
-    source: Path, tmp_path: Path, demand: pd.DataFrame
+MODELS = ("lasso", "mlp", "catboost", "lightgbm")
+
+
+@pytest.fixture
+def finished(source: Path, demand: pd.DataFrame) -> Path:
+    """The same checkout after tuning, with stages that build on one another."""
+    first = pd.read_parquet(source / "data/processed/backtest_2025_defaults.parquet")
+    chosen = {m: demand.load.loc[first.index] + 40 + i for i, m in enumerate(MODELS)}
+    _save(source, "defaults", demand, {"lightgbm": 80}, {n: first[n] for n in first})
+    _save(source, "groups", demand, {"lasso + lags": 90, "lasso without lags": 60},
+          {"lasso + solar": first["lasso"], "lasso without season": chosen["lasso"]})  # fmt: skip
+    _save(source, "anchors", demand, {}, {f"{m} minus nothing": chosen[m] for m in MODELS})
+    _save(source, "weights", demand, {}, {f"{m}, half-life none": chosen[m] for m in MODELS})
+    _save(source, "final", demand, {f"{m}, tuned": 30 for m in MODELS} | {"chronos-2": 50}
+          | {figures.MAIN: 20})  # fmt: skip
+    days = pd.DataFrame({"special days": 60.0, "ordinary days": 40.0},
+                        index=[figures.PSE, figures.MAIN, *(f"{m}, tuned" for m in MODELS),
+                               "chronos-2", "number of days"])  # fmt: skip
+    days.to_csv(source / "reports/backtest_2025/final_by_day_type.csv", index_label="model")
+    days.to_csv(source / "reports/holdout_2026/holdout_by_day_type.csv", index_label="model")
+    _save(source, "holdout", demand, {"lasso": 50, "lasso, no weather": 90, "chronos-2": 50}
+          | {f"{m}, tuned": 30 for m in MODELS} | {figures.MAIN: 20})  # fmt: skip
+    return source
+
+
+def test_main_result_is_the_one_named_in_the_protocol() -> None:
+    assert figures.MAIN == MAIN_MODEL
+
+
+def test_every_block_is_filled_after_tuning(finished: Path, tmp_path: Path) -> None:
+    blocks = figures.build(finished, tmp_path)
+    assert not {figures.NOT_RUN, figures.OUTDATED} & set(blocks.values())
+    assert "tuning-dark.png" in blocks["tuning"]
+    assert blocks["test"].count(" ± ") == 7
+
+
+def test_main_table_keeps_every_model_and_both_years(finished: Path, tmp_path: Path) -> None:
+    rows = figures.build(finished, tmp_path)["test"].splitlines()[2:]
+    names = [row.split("|")[1].strip(" *") for row in rows]
+    assert names[0] == figures.LABELS[figures.MAIN]
+    assert {"LASSO", "LASSO, tuned", "PSE forecast", "Same hour last week"} <= set(names)
+    assert all(row.split("|")[5].strip() for row in rows)
+
+
+def test_missing_results_leave_the_readme_alone() -> None:
+    text = "<!-- x -->\nkept\n<!-- /x -->"
+    assert figures.fill(text, {"x": figures.NOT_RUN}) == text
+    assert "kept" not in figures.fill(text, {"x": figures.OUTDATED})
+
+
+def test_later_stages_must_use_the_chosen_features(
+    finished: Path, tmp_path: Path, demand: pd.DataFrame
 ) -> None:
-    path = source / "data/processed/backtest_2025_defaults.parquet"
-    lasso = pd.read_parquet(path)["lasso"]
-    names = {"lasso + lags": 90, "lasso + solar": 50, "lasso without lags": 60}
-    _save(source, "groups", demand, names, {"lasso + solar": lasso})
-    assert "groups-light.png" in figures.build(source, tmp_path)["groups"]
-    _save(source, "groups", demand, names)
-    assert figures.build(source, tmp_path)["groups"] == figures.OUTDATED
+    _save(finished, "weights", demand, {"lasso, half-life none": 45})
+    assert figures.build(finished, tmp_path)["weights"] == figures.OUTDATED
+
+
+def test_group_chart_needs_the_same_features_as_the_first_run(
+    finished: Path, tmp_path: Path, demand: pd.DataFrame
+) -> None:
+    _save(finished, "groups", demand, {"lasso + solar": 55, "lasso without season": 60})
+    blocks = figures.build(finished, tmp_path)
+    outdated = {name for name, body in blocks.items() if body == figures.OUTDATED}
+    assert outdated == {"groups", "tuning", "anchors", "weights"}
 
 
 def test_chronos_joins_the_main_table(source: Path, demand: pd.DataFrame) -> None:
@@ -122,10 +178,10 @@ def test_option_table_marks_the_best_variant(source: Path, demand: pd.DataFrame)
     _save(source, "anchors", demand, {"mlp minus nothing": 90, "mlp minus lag7": 40})
     stage = figures.load_stage("anchors", source)
     assert stage is not None
-    row = figures.option_table(stage, " minus ", "MAE", figures.ANCHORS).splitlines()[-1]
+    row = figures.option_table(stage, " minus ", figures.ANCHORS).splitlines()[-1]
     cells = [cell.strip() for cell in row.strip("|").split("|")]
     assert cells[0] == "Neural network"
-    assert cells[1].count("**") == 0 and cells[2].count("**") == 4
+    assert "**" not in cells[1] and cells[2].startswith("**")
 
 
 def test_readme_block_is_replaced_and_must_exist() -> None:
