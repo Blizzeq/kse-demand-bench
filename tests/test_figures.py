@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from kse_bench import figures
+from kse_bench.experiments import MAIN_MODEL
 from kse_bench.metrics import summary
 
 
@@ -87,15 +88,23 @@ def finished(source: Path, demand: pd.DataFrame) -> Path:
     _save(source, "anchors", demand, {}, {f"{m} minus nothing": chosen[m] for m in MODELS})
     _save(source, "weights", demand, {}, {f"{m}, half-life none": chosen[m] for m in MODELS})
     _save(source, "final", demand, {f"{m}, tuned": 30 for m in MODELS} | {"chronos-2": 50}
-          | dict.fromkeys(figures.AVERAGES, 20))  # fmt: skip
+          | {figures.MAIN: 20})  # fmt: skip
+    days = pd.DataFrame({"special days": 60.0, "ordinary days": 40.0},
+                        index=[figures.PSE, figures.MAIN, *(f"{m}, tuned" for m in MODELS),
+                               "chronos-2", "number of days"])  # fmt: skip
+    days.to_csv(source / "reports/backtest_2025/final_by_day_type.csv", index_label="model")
     return source
+
+
+def test_main_result_is_the_one_named_in_the_protocol() -> None:
+    assert figures.MAIN == MAIN_MODEL
 
 
 def test_every_block_is_filled_after_tuning(finished: Path, tmp_path: Path) -> None:
     blocks = figures.build(finished, tmp_path)
     assert not {figures.NOT_RUN, figures.OUTDATED} & set(blocks.values())
     assert "tuning-dark.png" in blocks["tuning"]
-    assert blocks["final"].count(" ± ") == 9
+    assert blocks["final"].count(" ± ") == 6
 
 
 def test_later_stages_must_use_the_chosen_features(

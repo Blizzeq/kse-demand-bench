@@ -84,17 +84,12 @@ GROUP_LABELS = {
     "special_days": "days off nearby",
     "level": "recent level",
     "vs_typical_weather": "weather vs typical",
+    "holiday_history": "older holidays",
 }
-# Short name for the charts and the models inside, for every average of the final stage.
-AVERAGES = {
-    "average of lasso and mlp": ("average of two", ("lasso", "mlp")),
-    "average of four trained models": ("average of four", ("lasso", "mlp", "catboost", "lightgbm")),
-    "average of all five": (
-        "average of five",
-        ("lasso", "mlp", "chronos-2", "catboost", "lightgbm"),
-    ),
-    "average of lasso, mlp and chronos-2": ("average of three", ("lasso", "mlp", "chronos-2")),
-}
+# Fixed in the protocol as the main result, so it is not picked again from the scores.
+MAIN = "average of lasso, mlp and chronos-2"
+MAIN_PARTS = ("lasso, tuned", "mlp, tuned", "chronos-2")
+MAIN_LABEL = "Average of three"
 NOT_RUN = "_Not run yet._"
 OUTDATED = "_Waiting for a new run, the saved results use an older set of features._"
 # In January the first fit had seen under six months of data, so both periods are reported.
@@ -176,15 +171,6 @@ def label(name: str) -> str:
     return LABELS.get(name.removesuffix(", tuned"), name)
 
 
-def _short(average: str) -> str:
-    return AVERAGES[average][0]
-
-
-def best_average(stage: Stage) -> str:
-    """The average with the lowest error on the months used for choosing."""
-    return str(stage.later_mae().filter(like="average of ").idxmin())
-
-
 def with_weather(stage: Stage) -> list[str]:
     """Models that saw the weather forecast, best first."""
     names = [n for n in stage.names if not n.endswith(", no weather")]
@@ -263,7 +249,7 @@ def month_chart(stage: Stage, theme: Theme) -> Figure:
     """Monthly MAE of each model minus the monthly MAE of PSE."""
     mae = stage.errors().abs().groupby(stage.known.day.dt.month).mean()
     names = [n for n in with_weather(stage) if not n.startswith("average of ")]
-    names = [best_average(stage), *names]
+    names = [MAIN, *names]
     gap = mae[names].sub(mae[PSE], axis=0).T
     fig, ax = plt.subplots(figsize=(8.4, 1.0 + 0.34 * len(names)))
     limit = 400
@@ -279,9 +265,7 @@ def month_chart(stage: Stage, theme: Theme) -> Figure:
     ax.grid(which="minor", color=theme.edge, linewidth=2)
     ax.tick_params(which="minor", length=0)
     ax.set_xticks(range(gap.shape[1]), [calendar.month_abbr[int(m)] for m in gap.columns])
-    ax.set_yticks(
-        range(len(names)), [_short(names[0]).capitalize(), *map(label, names[1:])], color=theme.ink
-    )
+    ax.set_yticks(range(len(names)), [MAIN_LABEL, *map(label, names[1:])], color=theme.ink)
     _finish(fig, theme, "Monthly error compared with PSE, MW",
             "Model MAE minus PSE MAE. Blue means the model was closer than PSE. "
             "Colours stop at ±400.")  # fmt: skip
@@ -289,15 +273,13 @@ def month_chart(stage: Stage, theme: Theme) -> Figure:
 
 
 def hour_chart(stage: Stage, theme: Theme) -> Figure:
-    """MAE by hour of the day for the best average, the models inside it and PSE."""
+    """MAE by hour of the day for the average, the three models inside it and PSE."""
     mae = stage.errors().abs().groupby(stage.known.hour).mean()
-    average = best_average(stage)
-    patterns = ("-", (0, (6, 1.5)), (0, (1.2, 1.2)), (0, (6, 1.5, 1.2, 1.5)), (0, (2.5, 2.5)))
+    patterns = ("-", (0, (6, 1.5)), (0, (1.2, 1.2)))
     fig, ax = plt.subplots(figsize=(8.4, 3.3))
     ax.plot(mae[PSE], color=theme.ink, linewidth=1.8, dashes=(4, 2.5), label=LABELS[PSE])
-    ax.plot(mae[average], color=theme.blue, linewidth=2.4, label=_short(average))
-    for part, dashes in zip(AVERAGES[average][1], patterns, strict=False):
-        name = part if part in mae else f"{part}, tuned"
+    ax.plot(mae[MAIN], color=theme.blue, linewidth=2.4, label=MAIN_LABEL.lower())
+    for name, dashes in zip(MAIN_PARTS, patterns, strict=True):
         ax.plot(mae[name], color=theme.quiet, linewidth=1.4, linestyle=dashes, label=label(name),
                 zorder=1.8)  # fmt: skip
     _style(ax, theme)
@@ -315,7 +297,7 @@ def tuning_chart(defaults: Stage, chosen: Stage, final: Stage, theme: Theme) -> 
     before, between, after = (stage.later_mae() for stage in (defaults, chosen, final))
     models = [n.removesuffix(", tuned") for n in after.sort_values().index if ", tuned" in n]
     fig, ax = plt.subplots(figsize=(8.4, 1.5 + 0.36 * (len(models) + 1)))
-    pse, average = after[PSE], best_average(final)
+    pse = after[PSE]
     ax.axvline(pse, color=theme.muted, linewidth=1.2, dashes=(5, 3), zorder=1.5)
     ax.annotate(f"PSE {pse:,.0f}", (pse, 1), (0, 3), xycoords=("data", "axes fraction"),
                 textcoords="offset points", ha="center", va="bottom", fontsize=9,
@@ -329,10 +311,10 @@ def tuning_chart(defaults: Stage, chosen: Stage, final: Stage, theme: Theme) -> 
     ax.plot(middle, rows, "o", markersize=12, markerfacecolor="none", markeredgecolor=theme.blue,
             markeredgewidth=1.5, label="without season and trend", zorder=3)  # fmt: skip
     _dots(ax, theme, end, rows, theme.blue, "tuned")
-    ax.plot([after[average]], [0], "D", color=theme.blue, markersize=8,
-            label=_short(average), zorder=3)  # fmt: skip
+    ax.plot([after[MAIN]], [0], "D", color=theme.blue, markersize=8,
+            label=MAIN_LABEL.lower(), zorder=3)  # fmt: skip
     _style(ax, theme, grid="x")
-    ax.set_yticks(range(len(models) + 1), [_short(average).capitalize(), *map(label, models)],
+    ax.set_yticks(range(len(models) + 1), [MAIN_LABEL, *map(label, models)],
                   color=theme.ink)  # fmt: skip
     ax.set_ylim(len(models) + 0.6, -0.6)
     ax.margins(x=0.06)
@@ -398,9 +380,8 @@ def typical_week(stage: Stage, model: str) -> pd.Timestamp:
 
 
 def week_chart(stage: Stage, theme: Theme) -> Figure:
-    """Actual demand, the best average and PSE in a week of median difficulty."""
-    model = best_average(stage)
-    monday = typical_week(stage, model)
+    """Actual demand, the average of three models and PSE in a week of median difficulty."""
+    monday = typical_week(stage, MAIN)
     days = pd.date_range(monday, periods=7)
     rows = stage.known.day.isin(days)
     known = stage.known[rows]
@@ -409,10 +390,10 @@ def week_chart(stage: Stage, theme: Theme) -> Figure:
     ax.plot(clock, known.load / 1000, color=theme.ink, linewidth=1.6, label="actual demand")
     ax.plot(
         clock,
-        stage.forecasts.loc[rows, model] / 1000,
+        stage.forecasts.loc[rows, MAIN] / 1000,
         linewidth=1.8,
         color=theme.blue,
-        label=f"{_short(model)} models",
+        label="average of three models",
     )
     ax.plot(clock, known.pse / 1000, color=theme.muted, linewidth=1.6, dashes=(4, 2.5),
             label=LABELS[PSE])  # fmt: skip
@@ -474,6 +455,21 @@ def metric_table(stage: Stage) -> str:
     return _markdown(["Model", "RMSE, MW", "Bias, MW", "MAE relative to last week"], rows)
 
 
+def day_table(source: Path) -> str:
+    """Error on public holidays and the days around them next to all other days."""
+    path = source / "reports" / "backtest_2025" / "final_by_day_type.csv"
+    if not path.exists():
+        return NOT_RUN
+    table = pd.read_csv(path, index_col="model")
+    kinds = ["special days", "ordinary days"]
+    count = table.loc["number of days", kinds]
+    names = [PSE, MAIN, *MAIN_PARTS, "catboost, tuned", "lightgbm, tuned"]
+    rows = [[f"**{LABELS[PSE]}**" if n == PSE else MAIN_LABEL if n == MAIN else label(n),
+             *(f"{table[k][n]:,.0f}" for k in kinds)]
+            for n in table.loc[names].sort_values(kinds[0]).index]  # fmt: skip
+    return _markdown(["MAE, MW", *(f"{count[k]:.0f} {k}" for k in kinds)], rows)
+
+
 def option_table(stage: Stage, separator: str, options: dict[str, str]) -> str:
     """February to December MAE for stages whose names read `<model><separator><option>`."""
     later = stage.later_mae()
@@ -524,15 +520,15 @@ def build(source: Path, target: Path) -> dict[str, str]:
                 f"</picture>")  # fmt: skip
 
     alt = {
-        "week": "Actual demand, the best average of models and the PSE forecast over one week",
+        "week": "Actual demand, the average of three models and the PSE forecast over one week",
         "models": "Mean absolute error of each model with and without the weather forecast",
         "months": "Error of each model minus the error of PSE, for each month of 2025",
-        "hours": "Mean absolute error of PSE, the best average and its models by hour of the day",
+        "hours": "Mean absolute error of PSE, the average and its three models by hour of the day",
         "groups": "Change in error after removing one group of features",
         "tuning": "Error of four models with default settings, with fewer inputs and after tuning",
     }
-    names = ("week", "final", "months", "hours", "scores", "models", "groups", "tuning",
-             "anchors", "weights", "metrics")  # fmt: skip
+    names = ("week", "final", "months", "hours", "holidays", "scores", "models", "groups",
+             "tuning", "anchors", "weights", "metrics")  # fmt: skip
     blocks = dict.fromkeys(names, NOT_RUN)
     defaults, chronos, groups, anchors, weights, final = (
         load_stage(n, source)
@@ -544,6 +540,7 @@ def build(source: Path, target: Path) -> dict[str, str]:
             "final": final_table(final),
             "months": draw("months", partial(month_chart, final)),
             "hours": draw("hours", partial(hour_chart, final)),
+            "holidays": day_table(source),
             "metrics": metric_table(final),
         }
     if defaults is None:
