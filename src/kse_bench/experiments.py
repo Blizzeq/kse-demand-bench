@@ -22,6 +22,7 @@ from .backtest import ALL_FEATURES, NO_WEATHER, Setup, load_table, scoreboard, w
 from .config import (
     PROCESSED_DIR,
     REPORTS_DIR,
+    ROOT,
     SELECTION_START,
     TEST_END,
     TEST_START,
@@ -199,7 +200,7 @@ def tune(table: pd.DataFrame, model: str, trials: int, jobs: int) -> None:
         {"MAE Feb-Dec": t.value, "MAE": t.user_attrs["mae_year"], **t.params} for t in study.trials
     ]
     OUT.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows).round(6).to_csv(OUT / f"tune_{model}.csv", index_label="trial")
+    pd.DataFrame(rows).to_csv(OUT / f"tune_{model}.csv", index_label="trial")
     print(model, round(study.best_value, 1), study.best_params, flush=True)
 
 
@@ -240,23 +241,73 @@ def final(table: pd.DataFrame) -> dict[str, pd.Series]:
     return with_averages(tuned, raw["chronos-2"])
 
 
-def holdout(start: str = TEST_START, end: str = TEST_END) -> None:
+MAIN_MODEL = "average of lasso, mlp and chronos-2"
+
+
+def blend_with_pse(table: pd.DataFrame, forecast: pd.Series) -> dict[str, pd.Series]:
+    """A separate experiment. It uses the PSE forecast, so it is not one of the competing models."""
+    pse = table.loc[forecast.index].pse
+    return {MAIN_MODEL: forecast, "main model averaged with PSE": _average([forecast, pse])}
+
+
+def current_commit() -> str:
+    """The commit in use. Refuses to go on when the working tree has changes."""
+
+    def git(*command: str) -> str:
+        done = subprocess.run(["git", *command], cwd=ROOT, check=True, capture_output=True)
+        return done.stdout.decode().strip()
+
+    if git("status", "--porcelain"):
+        raise RuntimeError("commit all changes first, the hold-out test runs from a clean commit")
+    return git("rev-parse", "HEAD")
+
+
+def claim_holdout(reports: Path, work: Path, commit: str) -> None:
+    """Allow one hold-out run. An interrupted run may continue, but only from the same commit."""
+    if (reports / "holdout.csv").exists():
+        raise RuntimeError(f"{reports} already has a result, 2026 is scored once")
+    marker = work / "commit.txt"
+    if marker.exists() and marker.read_text() != commit:
+        raise RuntimeError(f"a run was started from {marker.read_text()}, not from {commit}")
+    work.mkdir(parents=True, exist_ok=True)
+    marker.write_text(commit)
+
+
+def holdout(
+    start: str = TEST_START,
+    end: str = TEST_END,
+    reports: Path = REPORTS_DIR / "holdout_2026",
+    work: Path = PROCESSED_DIR / "holdout_2026",
+) -> None:
     """The one scoring of 2026: every model with defaults, the tuned ones and the averages.
 
-    Run it only after the configuration is frozen. Nothing here chooses anything.
+    Nothing here chooses anything. Forecasts are stored model by model and errors are computed
+    only when all of them are ready, so nobody can stop halfway because of a result.
     """
-    raw_path = PROCESSED_DIR / "holdout_chronos.parquet"
-    period = ["--start", start, "--end", end, "--frozen", "--out", str(raw_path)]
-    subprocess.run([sys.executable, "-m", "kse_bench.foundation", *period], check=True)
+    commit = current_commit()
+    claim_holdout(reports, work, commit)
+    raw_path = work / "chronos.parquet"
+    if not raw_path.exists():
+        period = ["--start", start, "--end", end, "--frozen", "--out", str(raw_path)]
+        subprocess.run([sys.executable, "-m", "kse_bench.foundation", *period], check=True)
     raw = pd.read_parquet(raw_path)
     table = load_table(end=end, frozen=True)
     tuned = {f"{m}, tuned": tuned_setup(m) for m in FINALISTS}
-    forecasts = run_all(table, default_setups() | tuned, start, end, frozen=True)
+    forecasts = {}
+    for name, setup in (default_setups() | tuned).items():
+        path = work / f"{name}.parquet"
+        if not path.exists():
+            walk_forward(table, setup, start, end, frozen=True).to_frame("mw").to_parquet(path)
+        forecasts[name] = pd.read_parquet(path).mw
+        print(f"{name} ready", flush=True)
     forecasts["chronos-2, no weather"] = raw["chronos-2, no weather"]
     forecasts |= with_averages({name: forecasts[name] for name in tuned}, raw["chronos-2"])
-    board = save("holdout", table, forecasts, folder=REPORTS_DIR / f"holdout_{start[:4]}")
     versus = against_pse(table, forecasts)
-    versus.round(4).to_csv(REPORTS_DIR / f"holdout_{start[:4]}" / "holdout_vs_pse.csv")
+    blend = scoreboard(table, blend_with_pse(table, forecasts[MAIN_MODEL]))
+    board = save("holdout", table, forecasts, folder=reports)
+    versus.round(4).to_csv(reports / "holdout_vs_pse.csv", index_label="model")
+    blend.round(4).to_csv(reports / "blend_with_pse.csv", index_label="model")
+    (reports / "commit.txt").write_text(commit + "\n")
     print(board.round(2).to_string(), versus.round(3).to_string(), sep="\n\n")
 
 
@@ -312,6 +363,9 @@ def main(argv: Iterable[str] | None = None) -> None:
         versus = against_pse(table, forecasts)
         versus.round(4).to_csv(OUT / "final_vs_pse.csv", index_label="model")
         print(versus.round(3).to_string())
+        blend = scoreboard(table, blend_with_pse(table, forecasts[MAIN_MODEL]))
+        blend.round(4).to_csv(OUT / "blend_with_pse.csv", index_label="model")
+        print(blend.round(2).to_string())
 
 
 if __name__ == "__main__":
