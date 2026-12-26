@@ -246,8 +246,8 @@ def model_chart(stage: Stage, theme: Theme) -> Figure:
                     textcoords="offset points", ha="center", va="bottom", fontsize=9,
                     color=theme.muted)  # fmt: skip
     ax.hlines(rows, seeing, blind, color=theme.quiet, linewidth=1.8, zorder=2)
-    _dots(ax, theme, blind, rows, theme.quiet, "without weather")
-    _dots(ax, theme, seeing, rows, theme.blue, "with the weather forecast")
+    _dots(ax, theme, blind, rows, theme.quiet, "Without weather")
+    _dots(ax, theme, seeing, rows, theme.blue, "With the weather forecast")
     _style(ax, theme, grid="x")
     ax.set_yticks(rows, [label(n) for n in names], color=theme.ink)
     start = 100 * (min(mae[PSE], *seeing) // 100 - 1)
@@ -263,7 +263,7 @@ STEPS = {
     NAIVE: "Same hour last week",
     "lasso, no weather": "LASSO without weather",
     "lasso": "LASSO with weather",
-    "lasso, tuned": "LASSO, tuned",
+    "lasso, tuned": "LASSO, fewer inputs, tuned",
     MAIN: "Average of three models",
 }
 
@@ -284,7 +284,7 @@ def steps_chart(stage: Stage, theme: Theme) -> Figure:
         # A short bar ends close to the PSE line, so its number goes inside.
         ax.annotate(f"{value:,.0f}", (value, row), (-6, 0), textcoords="offset points",
                     ha="right", va="center", fontsize=9.5, fontweight="bold",
-                    color="#ffffff" if row == rows[-1] else theme.edge)  # fmt: skip
+                    color="#ffffff" if row == rows[-1] else theme.ink)  # fmt: skip
     _style(ax, theme, grid="x")
     ax.grid(False)
     ax.set_xticks([])
@@ -347,7 +347,7 @@ def hour_chart(stage: Stage, theme: Theme) -> Figure:
     patterns = ("-", (0, (6, 1.5)), (0, (1.2, 1.2)))
     fig, ax = plt.subplots(figsize=(8.4, 3.3))
     ax.plot(mae[PSE], color=theme.ink, linewidth=1.8, dashes=(4, 2.5), label=LABELS[PSE])
-    ax.plot(mae[MAIN], color=theme.blue, linewidth=2.4, label=MAIN_LABEL.lower())
+    ax.plot(mae[MAIN], color=theme.blue, linewidth=2.4, label=MAIN_LABEL)
     for name, dashes in zip(MAIN_PARTS, patterns, strict=True):
         ax.plot(mae[name], color=theme.quiet, linewidth=1.4, linestyle=dashes, label=label(name),
                 zorder=1.8)  # fmt: skip
@@ -362,7 +362,7 @@ def hour_chart(stage: Stage, theme: Theme) -> Figure:
 
 
 def tuning_chart(defaults: Stage, chosen: Stage, final: Stage, theme: Theme) -> Figure:
-    """MAE of the tuned models from the first run to the last, February to December."""
+    """MAE of the tuned models from default settings to the last run, February to December."""
     before, between, after = (stage.later_mae() for stage in (defaults, chosen, final))
     models = [n.removesuffix(", tuned") for n in after.sort_values().index if ", tuned" in n]
     fig, ax = plt.subplots(figsize=(8.4, 1.5 + 0.36 * (len(models) + 1)))
@@ -376,12 +376,12 @@ def tuning_chart(defaults: Stage, chosen: Stage, final: Stage, theme: Theme) -> 
     middle = np.array([between[f"{m} minus nothing"] for m in models])
     end = np.array([after[f"{m}, tuned"] for m in models])
     ax.hlines(rows, end, start, color=theme.quiet, linewidth=1.8, zorder=2)
-    _dots(ax, theme, start, rows, theme.quiet, "first run, default settings")
+    _dots(ax, theme, start, rows, theme.quiet, "Default settings")
     ax.plot(middle, rows, "o", markersize=12, markerfacecolor="none", markeredgecolor=theme.blue,
-            markeredgewidth=1.5, label="without season and trend", zorder=3)  # fmt: skip
-    _dots(ax, theme, end, rows, theme.blue, "tuned")
+            markeredgewidth=1.5, label="Without season and trend", zorder=3)  # fmt: skip
+    _dots(ax, theme, end, rows, theme.blue, "Tuned")
     ax.plot([after[MAIN]], [0], "D", color=theme.blue, markersize=8,
-            label=MAIN_LABEL.lower(), zorder=3)  # fmt: skip
+            label=MAIN_LABEL, zorder=3)  # fmt: skip
     _style(ax, theme, grid="x")
     ax.set_yticks(range(len(models) + 1), [MAIN_LABEL, *map(label, models)],
                   color=theme.ink)  # fmt: skip
@@ -456,13 +456,13 @@ def week_chart(stage: Stage, theme: Theme) -> Figure:
     known = stage.known[rows]
     clock = pd.DatetimeIndex(known.index).tz_convert("Europe/Warsaw").tz_localize(None)
     fig, ax = plt.subplots(figsize=(8.4, 3.3))
-    ax.plot(clock, known.load / 1000, color=theme.ink, linewidth=1.6, label="actual demand")
+    ax.plot(clock, known.load / 1000, color=theme.ink, linewidth=1.6, label="Actual demand")
     ax.plot(
         clock,
         stage.forecasts.loc[rows, MAIN] / 1000,
         linewidth=1.8,
         color=theme.blue,
-        label="average of three models",
+        label="Average of three models",
     )
     ax.plot(clock, known.pse / 1000, color=theme.muted, linewidth=1.6, dashes=(4, 2.5),
             label=LABELS[PSE])  # fmt: skip

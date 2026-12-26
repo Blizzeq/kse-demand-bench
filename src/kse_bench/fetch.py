@@ -19,7 +19,7 @@ PSE_URL = "https://api.raporty.pse.pl/api"
 OPSD_URL = "https://data.open-power-system-data.org/time_series/2020-10-06/time_series_60min_singleindex.csv"
 OPEN_METEO_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 
-# Use the operating system certificate store, so TLS also works behind an inspecting proxy.
+# Use the operating system certificate store instead of the bundled one.
 truststore.inject_into_ssl()
 
 

@@ -2,13 +2,14 @@
 
 I forecast electricity demand in the Polish power system (KSE) for every hour of the next day and
 compare the result with the forecast that PSE, the grid operator, publishes at the same time. I
-wanted to see how close I could get with public data, and which kind of model gets there.
+wanted to see how close I could get with public data, and which kind of model gets there. This is a
+personal project.
 
 I chose the models and their settings on 2025, froze them and then ran them once on 2026. On those
 354 days my forecast misses by 328 MW on average and the PSE forecast by 439 MW, so the error is 25%
-smaller. The forecast is a plain average of three models, a LASSO, a small neural network and
-[Chronos-2](https://huggingface.co/amazon/chronos-2), which Amazon publishes already trained and
-which I use as it is.
+smaller. The forecast is a plain average of three models, a linear model (LASSO), a small neural
+network and [Chronos-2](https://huggingface.co/amazon/chronos-2), which Amazon publishes already
+trained and which I use as it is.
 
 <!-- week -->
 <picture>
@@ -28,8 +29,9 @@ I didn't pick this week by hand. It is the one where the average had its median 
 </picture>
 <!-- /steps -->
 
-- **Weather matters most.** Without the weather forecast every model gets 100 to 320 MW worse in
-  2026.
+- **The weather forecast decides who beats PSE.** With past demand and the calendar alone, LASSO
+  misses by 515 MW. That is about half of the 987 MW you get by repeating last week, but in 2026 no
+  model beat PSE without the weather. With it the models I train get 100 to 320 MW better.
 - **Averaging different models works.** The average is 31 MW better than the best single model. The
   errors of LASSO and the neural network have a correlation of 0.77, and those of Chronos-2 only
   about 0.55 with either of them. So it can fix some of their mistakes, although it is much weaker
@@ -39,13 +41,15 @@ I didn't pick this week by hand. It is the one where the average had its median 
   than LightGBM in 2026. Most of that comes from January, where the boosting models forecast over
   400 MW too low.
 - **Old holidays help.** My demand data starts in June 2024, so the models hardly knew what Easter
-  looks like. Holiday patterns from 2015 to 2019 took 16 to 25 MW off the error in 2025.
+  looks like. Holiday patterns from 2015 to 2019 took 16 to 25 MW off the error of the three models
+  I checked, from February to December 2025.
 - **A pretrained model gets close to PSE without any training.** Chronos-2 is level with it over the
   whole year, but on holidays it is far behind the other main models.
 
-Some ideas didn't pay off. Giving older days less weight gained at most 4 MW, and predicting the
-change from an earlier day at most 3 MW. Columns for the season and the trend made LASSO worse.
-Mixing the PSE forecast into my average didn't help either.
+Some ideas gave little or nothing. Predicting the change from an earlier day gained at most 3 MW,
+and giving older days less weight at most 4 MW. I kept the weights anyway, because the tuning picked
+them for all four models. Columns for the season and the trend made LASSO worse, and mixing the PSE
+forecast into my average didn't help.
 
 ## The test on 2026
 
@@ -63,14 +67,15 @@ I named the average of three as my main result before the test, because it was t
 There it had 307 MW against 407 MW for PSE, which is also 25% less. In 2026 it was closer than PSE
 on 71% of days. The gap to the other three averages is small enough to be chance.
 
-CatBoost, LightGBM and Chronos-2 also have a lower error than PSE, but their intervals include zero,
-so that lead can be chance too.
+The tuned CatBoost and LightGBM and Chronos-2 also have a lower error than PSE, but their intervals
+include zero, so that lead can be chance too. All tuned models also leave out the season and trend
+columns.
 
 <details>
 <summary>All models in numbers, 2026 and 2025</summary>
 
 MAPE is the average miss as a percentage of demand. "vs PSE" is the average daily difference with a
-95% interval.
+95% interval. The Hong regression is a classic benchmark that I describe below.
 
 <!-- test -->
 | Model | MAE 2026, MW | MAPE 2026 | vs PSE 2026, MW | MAE 2025, MW |
@@ -172,14 +177,13 @@ and the most in the morning. It is also better than each of its three models at 
 <!-- /holidays -->
 
 Special days are public holidays, the days just before and after them, bridge days and the time
-around Christmas and New Year. There were 27 of them in the 2026 test and 39 in 2025. On these days
-it is a tie with PSE in both years. The gap of 35 MW in 2026 can easily be chance with so few days.
-My advantage comes from ordinary days. Chronos-2 is much worse on special days, although it gets a
-holiday calendar too.
+around Christmas and New Year. There were 39 of them in 2025 and 27 in the 2026 test, which ends
+before Christmas. On these days it is a tie with PSE in both years. The gap of 35 MW in 2026 can
+easily be chance with so few days. My advantage comes from ordinary days. Chronos-2 is much worse on
+special days. It gets a holiday calendar, but not the patterns from 2015 to 2019.
 
-These days were the weak spot of my first version. My demand data starts in June 2024, so in 2025
-the models met their first Easter and first May weekend. I added demand from 2015 to 2019 and use it
-only to learn how far each kind of holiday falls below an ordinary day.
+These days were the weak spot of my first version, so I added the older demand. I use it only to
+learn how far each kind of holiday falls below an ordinary day.
 
 ## How I got there
 
@@ -191,7 +195,7 @@ holidays, the weather forecast and expected solar output. I train them again on 
 each month. LASSO is a separate linear model for each hour, and the neural network is an average of
 five small ones. Chronos-2 gets past demand, the weather and the calendar directly.
 
-### First run, default settings
+### Default settings
 
 <!-- models -->
 <picture>
@@ -201,8 +205,9 @@ five small ones. Chronos-2 gets past demand, the weather and the calendar direct
 <!-- /models -->
 
 I ran every model twice, with and without the weather forecast and the solar output I expect from
-it. The neural network suffers most without it. For Chronos-2 the second run is past demand alone,
-without the calendar.
+it. The neural network suffers most without them. For Chronos-2 the second run is past demand alone,
+without the calendar. These are not my very first numbers, because I repeated the run after adding
+the holiday patterns and a few other inputs.
 
 "Hong, short history" is based on a classic benchmark by Tao Hong, a regression on calendar and
 temperature that doesn't look at past demand. The original needs at least a full year of data and I
@@ -261,8 +266,9 @@ There are 39 comparisons in this chart, so one or two that only just clear zero 
 
 I searched the settings of four models with [Optuna](https://optuna.org/), 16 to 60 tries each. The
 neural network and the boosting models gained about 15 to 35 MW from it. LASSO gained nothing,
-because it already picks its own penalty during training. Averaging the three models then took about
-24 MW more off the best single one. They make different mistakes, and part of them cancels out.
+because it already picks its own penalty during training. The best settings also give older days
+less weight, with a half-life of 90 days for the neural network and 365 for the rest. Averaging the
+three models then took about 24 MW more off the best single one.
 
 <details>
 <summary>What else I tried</summary>
@@ -311,8 +317,9 @@ Three things I can't fix:
 
 - The data starts in June 2024, when PSE changed what it publishes, so for the first half of 2025
   the models meet each season for the first time.
-- PSE sometimes overwrites old values. I can't check that the history I downloaded is exactly what
-  was available at 09:00 on the day.
+- PSE overwrites old values. For the morning before the forecast I use the corrected demand, while
+  at 09:00 only preliminary numbers were available, which may help me. The PSE forecast I downloaded
+  may be a later version, which would help PSE. I can't measure either.
 - Chronos-2 came out in October 2025, so it may have seen some 2025 demand in its own training. It
   can't have seen 2026.
 
@@ -337,27 +344,29 @@ uv run python -m kse_bench.figures
 ```
 
 This downloads the data, runs the 2025 backtest and redraws the tables and charts above. The results
-of the tuning are already in `reports/`, so you can skip those four lines. The Chronos-2 step is
-written for a Mac with Apple Silicon. `uv run pytest` runs the tests.
+of the tuning are already in `reports/`, so you can skip those four lines. The `chronos` step is
+written for a Mac with Apple Silicon, and `final` needs its result. `uv run pytest` runs the tests.
 
 The 2026 test is the stage `holdout --frozen`. It refuses to start as long as `reports/holdout_2026`
 has a result, so the 2026 tables and charts stay as they are.
 
 ## Data
 
-- Demand, solar output and the PSE forecast come from PSE S.A., through the
-  [PSE API](https://api.raporty.pse.pl/), as published on 25 December 2026. I processed them, mostly
-  by averaging to full hours and computing errors. PSE allows
-  [reuse of the information on its website](https://www.pse.pl/bip/ponowne-wykorzystanie-informacji-publicznej)
-  if you name the source and the date. That page doesn't mention the API by name.
+- Demand, solar output and the PSE forecast come from PSE S.A., through the [PSE
+  API](https://api.raporty.pse.pl/), downloaded on 25 December 2026. I processed them, mostly by
+  averaging to full hours and computing errors. PSE allows [reuse of the information on its
+  website](https://www.pse.pl/bip/ponowne-wykorzystanie-informacji-publicznej) if you name the
+  source and the date. That page doesn't mention the API by name.
 - Polish demand from 2015 to 2019 comes from Open Power System Data. 2020. *Data Package Time
   series*. Version 2020-10-06. <https://doi.org/10.25832/time_series/2020-10-06>. The primary source
-  is the ENTSO-E Transparency Platform. Actual demand is not on the
-  [ENTSO-E list](https://transparencyplatform.zendesk.com/hc/en-us/articles/40921911218961-Legal-Terms-and-Conditions)
-  of data under an open licence, so I only use it to compute holiday ratios.
-- [Weather data by Open-Meteo.com](https://open-meteo.com/), under
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). I average three weather models over 12
-  Polish cities, with temperature weighted by population. The free API is for non-commercial use.
+  is the ENTSO-E Transparency Platform. I found no open licence for it, and actual demand is not on
+  the [ENTSO-E
+  list](https://transparencyplatform.zendesk.com/hc/en-us/articles/40921911218961-Legal-Terms-and-Conditions)
+  of freely reusable data. So I only compute holiday ratios from it.
+- [Weather data by Open-Meteo.com](https://open-meteo.com/), under [CC BY
+  4.0](https://creativecommons.org/licenses/by/4.0/). I average three weather models (ICON, ECMWF
+  IFS and GFS) over 12 Polish cities, with temperature weighted by population. The free API is for
+  non-commercial use.
 - [Chronos-2](https://huggingface.co/amazon/chronos-2) is published by Amazon under Apache 2.0.
 
 The raw files are not in this repo. The code is under the [MIT licence](LICENSE).
